@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <!-- The CosmosDB SDK serializes with Newtonsoft.Json, so the document tests exercise it. -->
     <PackageReference Include="Newtonsoft.Json" />
