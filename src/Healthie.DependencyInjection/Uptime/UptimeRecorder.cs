@@ -1,5 +1,4 @@
 using Healthie.Abstractions;
-using Healthie.Abstractions.Enums;
 using Healthie.Abstractions.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,7 +24,7 @@ public sealed class UptimeRecorder : BackgroundService
 
     private readonly Channel<UptimeSegment> _queue;
     private readonly List<(IPulseChecker Checker, EventHandler<PulseCheckerStateChangedEventArgs> Handler)> _subscriptions = [];
-    private readonly Dictionary<string, PulseCheckerHealth> _recordedHealth = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UptimeSegment> _lastQueued = new(StringComparer.Ordinal);
     private readonly Dictionary<string, UptimeSegment> _pending = new(StringComparer.Ordinal);
     private readonly object _observationLock = new();
 
@@ -90,10 +89,21 @@ public sealed class UptimeRecorder : BackgroundService
                         .RecordAsync(segment.CheckerName, segment.Health, segment.StartedAt, stoppingToken)
                         .ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
-                    // A store that cannot be written to loses a transition. It must not stop the
-                    // recorder, or one failure would end uptime recording for the whole process.
+                    // Store timeouts are write failures, not shutdown. Retry on the next fresh
+                    // observation, without queuing retries while the store remains unavailable.
+                    lock (_observationLock)
+                    {
+                        // A newer transition (even back to the same health) supersedes this one.
+                        if (_lastQueued.TryGetValue(segment.CheckerName, out var latest)
+                            && ReferenceEquals(latest, segment))
+                        {
+                            _lastQueued.Remove(segment.CheckerName);
+                            _pending.TryAdd(segment.CheckerName, segment);
+                        }
+                    }
+
                     _logger?.LogError(
                         ex,
                         "Could not record the uptime transition for '{CheckerName}'.",
@@ -101,7 +111,7 @@ public sealed class UptimeRecorder : BackgroundService
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Expected on shutdown.
         }
@@ -139,9 +149,9 @@ public sealed class UptimeRecorder : BackgroundService
             && newExecution != args.OldState.LastExecutionDateTime;
         lock (_observationLock)
         {
-            if (_recordedHealth.TryGetValue(checker.Name, out var recorded))
+            if (_lastQueued.TryGetValue(checker.Name, out var recorded))
             {
-                if (recorded == health)
+                if (recorded.Health == health)
                 {
                     // A transition that overflowed the queue was superseded before it could be
                     // retried. Keeping it would later stretch that transient state across the gap.
@@ -164,14 +174,14 @@ public sealed class UptimeRecorder : BackgroundService
 
             if (_pending.TryGetValue(checker.Name, out var pending) && pending.Health == health)
             {
-                // The queue rejected the transition itself. A later observation can retry it, but
+                // The queue or store rejected the transition. A later observation can retry it, but
                 // must keep the original boundary rather than moving the outage forward in time.
                 segment = pending;
             }
 
             if (_queue.Writer.TryWrite(segment))
             {
-                _recordedHealth[checker.Name] = health;
+                _lastQueued[checker.Name] = segment;
                 _pending.Remove(checker.Name);
             }
             else

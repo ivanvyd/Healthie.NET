@@ -129,11 +129,14 @@ public sealed class TimerPulseScheduler : IPulseScheduler, IAsyncDisposable, IDi
             var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             _timers[checker.Name] = cts;
 
+            // Replacement can dispose the source before the worker enters its delegate. Read
+            // Token under the scheduling lock, not on that worker.
+            var token = cts.Token;
             _ = Task.Run(
                 () => cron is null
-                    ? RunPeriodicallyAsync(checker, schedule.Period!.Value, cts.Token)
-                    : RunOnCronAsync(checker, cron, cts.Token),
-                cts.Token);
+                    ? RunPeriodicallyAsync(checker, schedule.Period!.Value, token)
+                    : RunOnCronAsync(checker, cron, token),
+                token);
         }
         finally
         {
@@ -222,28 +225,16 @@ public sealed class TimerPulseScheduler : IPulseScheduler, IAsyncDisposable, IDi
                     return;
                 }
 
-                var delay = next.Value - DateTime.UtcNow;
-
-                // Task.Delay refuses anything past uint.MaxValue milliseconds, a little under 50
-                // days, and throws rather than waiting. That is not an OperationCanceledException,
-                // so the catch below would not see it, and this loop runs detached -- the checker
-                // would stop forever with nothing logged. A yearly certificate-expiry check is
-                // exactly the case that reaches it. Waiting in bounded steps and recomputing keeps
-                // the wait short enough to be legal, and re-anchors on the clock each time so a
-                // system clock change or a DST shift is picked up rather than slept through.
-                var wait = BoundedDelay(delay);
-
-                if (wait > TimeSpan.Zero)
+                // Wait for this occurrence, not a new one on every wake. A long wait that
+                // overshoots the boundary must not skip it; a short wait rounded down to the
+                // nearest millisecond must not fire it twice.
+                TimeSpan remaining;
+                while ((remaining = next.Value - DateTime.UtcNow) > TimeSpan.Zero)
                 {
-                    await Task.Delay(wait, token).ConfigureAwait(false);
+                    await Task.Delay(BoundedDelay(remaining), token).ConfigureAwait(false);
                 }
 
-                // Still short of the occurrence, so go round and recompute rather than firing early.
-                if (wait < delay)
-                {
-                    continue;
-                }
-
+                token.ThrowIfCancellationRequested();
                 await TriggerAsync(checker, token).ConfigureAwait(false);
             }
         }
@@ -257,11 +248,11 @@ public sealed class TimerPulseScheduler : IPulseScheduler, IAsyncDisposable, IDi
     /// Caps how long a single wait may be, so it stays inside what <see cref="Task.Delay(TimeSpan, CancellationToken)"/> accepts.
     /// </summary>
     /// <remarks>
-    /// Anything longer is waited out in steps. Returning the remainder unchanged when it already
-    /// fits keeps the common case exact rather than rounding every wait up to the cap.
+    /// Anything longer is waited out in steps. Round up fractional milliseconds to avoid
+    /// repeatedly scheduling a zero-length delay just before a boundary.
     /// </remarks>
     internal static TimeSpan BoundedDelay(TimeSpan remaining) =>
-        remaining > MaxDelay ? MaxDelay : remaining;
+        remaining > MaxDelay ? MaxDelay : TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
 
     /// <summary>
     /// Triggers one check, letting cancellation through and swallowing everything else.
@@ -276,8 +267,10 @@ public sealed class TimerPulseScheduler : IPulseScheduler, IAsyncDisposable, IDi
         {
             await checker.TriggerAsync(token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {
+            // A checker may cancel its own operation (for example, an HTTP timeout). Only the
+            // scheduler's token can terminate the schedule.
             _logger?.LogError(ex, "Error triggering pulse checker '{CheckerName}'.", checker.Name);
         }
     }

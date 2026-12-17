@@ -22,8 +22,7 @@ public static class StartupExtensions
     /// Add at least one sink -- <see cref="AddHealthieWebhookAlerts"/>,
     /// <see cref="AddHealthieSlackAlerts"/>, <see cref="AddHealthieMicrosoftTeamsAlerts"/>,
     /// <see cref="AddHealthiePagerDutyAlerts"/>, or your own
-    /// <see cref="IAlertSink"/>. With none, the dispatcher says so once at startup and does nothing,
-    /// rather than queueing alerts nobody will read.
+    /// <see cref="IAlertSink"/>. With none, alerts still appear in history but are not delivered.
     /// </remarks>
     public static IServiceCollection AddHealthieAlerts(
         this IServiceCollection services,

@@ -34,10 +34,11 @@ internal sealed class AlertConfiguration(HealthieAlertOptions options, AlertDisp
                 nameof(settings));
         }
 
-        if (settings.DeliveryTimeout <= TimeSpan.Zero)
+        // Reject values outside CancelAfter's range before applying any part of a draft.
+        if (settings.DeliveryTimeout.TotalMilliseconds is < 1 or >= uint.MaxValue)
         {
             throw new ArgumentException(
-                "A delivery timeout must be positive, or no sink would ever get long enough to answer.",
+                $"Delivery timeout must be between 1 and {uint.MaxValue - 1:N0} milliseconds.",
                 nameof(settings));
         }
 
