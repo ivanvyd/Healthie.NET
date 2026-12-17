@@ -30,7 +30,7 @@ namespace Healthie.Alerting;
 public sealed class AlertDispatcher : BackgroundService
 {
     private readonly IReadOnlyList<IPulseChecker> _checkers;
-    private readonly IReadOnlyList<IAlertSink> _sinks;
+    private readonly IReadOnlyList<DeliveryTarget> _sinks;
     private readonly HealthieAlertOptions _options;
     private readonly AlertHistory? _history;
     private readonly ILogger<AlertDispatcher>? _logger;
@@ -61,7 +61,7 @@ public sealed class AlertDispatcher : BackgroundService
         ArgumentNullException.ThrowIfNull(sinks);
 
         _checkers = [.. checkers];
-        _sinks = [.. sinks];
+        _sinks = [.. sinks.Select(sink => new DeliveryTarget(sink))];
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _history = history;
         _logger = logger;
@@ -102,7 +102,7 @@ public sealed class AlertDispatcher : BackgroundService
 
         foreach (var sink in _sinks)
         {
-            _history?.Register(sink.GetType().Name);
+            _history?.Register(sink.Name);
         }
 
         Subscribe();
@@ -244,49 +244,97 @@ public sealed class AlertDispatcher : BackgroundService
     {
         // "Raised" and "delivered" are different facts, and the board shows both: an alert that
         // fired and reached nobody is the failure worth seeing.
-        var delivered = true;
+        stoppingToken.ThrowIfCancellationRequested();
+        var delivered = _sinks.Count > 0;
 
         foreach (var sink in _sinks)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            timeout.CancelAfter(_options.DeliveryTimeout);
-
-            var name = sink.GetType().Name;
+            var name = sink.Name;
+            var deliveryTimeout = _options.DeliveryTimeout;
 
             try
             {
+                timeout.CancelAfter(deliveryTimeout);
                 await sink.SendAsync(alert, timeout.Token).ConfigureAwait(false);
                 _history?.RecordDelivery(name, error: null);
             }
-            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
             {
                 delivered = false;
-                _history?.RecordDelivery(name, $"Did not respond within {_options.DeliveryTimeout}.");
+                _history?.RecordDelivery(name, $"Did not respond within {deliveryTimeout}.");
 
                 _logger?.LogWarning(
                     "Alert sink {Sink} did not deliver the alert for '{CheckerName}' within {Timeout}.",
                     name,
                     alert.CheckerName,
-                    _options.DeliveryTimeout);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
+                    deliveryTimeout);
             }
             catch (Exception ex)
             {
+                // Sink errors can contain complete webhook URLs, headers or response bodies.
+                // Neither the shared dashboard nor the dispatcher's logs should copy them.
+                var reason = ex is HttpRequestException { StatusCode: { } code }
+                    ? $"HTTP {(int)code}"
+                    : ex.GetType().Name;
                 delivered = false;
-                _history?.RecordDelivery(name, ex.Message);
+                _history?.RecordDelivery(name, reason);
 
                 _logger?.LogError(
-                    ex,
-                    "Alert sink {Sink} failed to deliver the alert for '{CheckerName}'.",
+                    "Alert sink {Sink} failed to deliver the alert for '{CheckerName}': {Reason}.",
                     name,
-                    alert.CheckerName);
+                    alert.CheckerName,
+                    reason);
             }
         }
 
         _history?.Record(alert, delivered);
+    }
+
+    // A custom sink can ignore cancellation or even block before returning a Task. Bound the
+    // wait independently, and keep one slot per registration until the real send finishes.
+    // This also bounds stuck sends when a dashboard test races the background dispatcher.
+    private sealed class DeliveryTarget(IAlertSink sink)
+    {
+        private readonly SemaphoreSlim _slot = new(1, 1);
+
+        internal string Name { get; } = sink.GetType().Name;
+
+        internal async Task SendAsync(Alert alert, CancellationToken token)
+        {
+            await _slot.WaitAsync(token).ConfigureAwait(false);
+            // The delegate must run even on cancellation, to release the slot.
+            var send = Task.Run(async () =>
+            {
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    await sink.SendAsync(alert, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _slot.Release();
+                }
+            }, CancellationToken.None);
+
+            try
+            {
+                await send.WaitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // A late fault is still observed, but must not overwrite the recorded timeout.
+                _ = ObserveLateCompletionAsync(send);
+                throw;
+            }
+        }
+
+        private static async Task ObserveLateCompletionAsync(Task send) =>
+            await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     /// <summary>

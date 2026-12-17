@@ -96,8 +96,10 @@ public sealed class LeaderElectionService(
                 await StopLeadershipAsync(stoppingToken).ConfigureAwait(false);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
+            // A provider can time out using its own cancellation token. Stand down on that
+            // failure too, but keep contending unless the host is actually stopping.
             // The store being unreachable is not a reason to keep running checks: this replica can
             // no longer prove it is the leader, and two leaders is the state this exists to prevent.
             logger?.LogError(ex, "Could not contend for the '{LeaseName}' lease; standing down.", _options.LeaseName);
@@ -106,7 +108,8 @@ public sealed class LeaderElectionService(
             {
                 await StopLeadershipAsync(stoppingToken).ConfigureAwait(false);
             }
-            catch (Exception standDownFailure) when (standDownFailure is not OperationCanceledException)
+            catch (Exception standDownFailure) when (standDownFailure is not OperationCanceledException
+                || !stoppingToken.IsCancellationRequested)
             {
                 logger?.LogError(standDownFailure, "Could not stand down after failing to contend.");
             }
@@ -204,7 +207,8 @@ public sealed class LeaderElectionService(
             {
                 await _scheduler.StandDownAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception standDownFailure) when (standDownFailure is not OperationCanceledException)
+            catch (Exception standDownFailure) when (standDownFailure is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested)
             {
                 logger?.LogError(standDownFailure, "Could not stand down after reconciliation failed.");
             }
