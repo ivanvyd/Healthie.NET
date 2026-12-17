@@ -1,0 +1,123 @@
+@using System.Globalization
+
+<section class="hpm-view" aria-label="Recorded runs">
+    @if (History is not { Count: > 0 })
+    {
+        <p class="hpm-view-empty">@(Enabled ? "No runs recorded yet." : "No recorded runs. History is disabled or no check is selected.")</p>
+    }
+    else
+    {
+        var runs = Outcome.Length == 0 ? History : History.Where(run => run.Health.ToString() == Outcome).ToList();
+        var pages = Math.Max(1, (runs.Count + PageSize - 1) / PageSize);
+        var pageIndex = Math.Min(_index, pages - 1);
+        var end = runs.Count - pageIndex * PageSize;
+        var visible = new List<PulseCheckerHistoryEntry>(PageSize);
+        for (var position = end - 1; position >= Math.Max(0, end - PageSize); position--)
+        {
+            visible.Add(runs[position]);
+        }
+        var evidence = Selected?.Evidence;
+        var slot = evidence is null ? -1 : CheckReceipt.FocusIndex(evidence);
+        @if (evidence is not null)
+        {
+            var reference = evidence.Assertions[slot];
+            var series = Series(visible, evidence, slot);
+            var low = Math.Min(0d, series.Select(v => v ?? (double)reference.Limit).Append((double)reference.Limit).Min());
+            var high = Math.Max(0d, series.Select(v => v ?? (double)reference.Limit).Append((double)reference.Limit).Max());
+
+            <h2>@reference.Name</h2>
+            <div class="hpm-view-note">Expected @reference.Expected · this page, oldest first. Gaps indicate missing readings or different rules.</div>
+            <svg class="hpm-chart" viewBox="0 0 480 80" role="img" aria-label="Recorded readings against the configured limit">
+                <line x1="4" x2="476" y1="@Y((double)reference.Limit, low, high)" y2="@Y((double)reference.Limit, low, high)"
+                      stroke="var(--hpm-crit)" stroke-dasharray="3 3" />
+                @for (var i = 0; i < series.Length; i++)
+                {
+                    if (series[i] is not double value) continue;
+                    var x = X(i, series.Length);
+                    var y = Y(value, low, high);
+                    var run = visible[visible.Count - 1 - i];
+                    @if (i > 0 && series[i - 1] is double before)
+                    {
+                        <line x1="@X(i - 1, series.Length)" x2="@x" y1="@Y(before, low, high)" y2="@y" stroke="var(--hpm-accent)" />
+                    }
+                    <circle cx="@x" cy="@y" r="@(run == Selected ? 4 : 2)"
+                            fill="@(run.Evidence!.Assertions[slot].Passed == false ? "var(--hpm-crit)" : "var(--hpm-accent)")">
+                        <title>@run.ExecutedAt.ToString("u") · @run.Evidence.Assertions[slot].Observed</title>
+                    </circle>
+                }
+            </svg>
+        }
+        <h2>Recorded runs · UTC</h2>
+        @if (visible.Count == 0)
+        {
+            <p class="hpm-view-empty">No recorded runs match this outcome.</p>
+        }
+        <div class="hpm-ledger-list">
+            @foreach (var run in visible)
+            {
+                var reading = run.Evidence;
+                <button type="button" class="hpm-record" aria-pressed="@(run == Selected ? "true" : "false")"
+                        @onclick="@(() => OnSelected.InvokeAsync(run))">
+                    <span class="hpm-when" title="@run.ExecutedAt.ToString("u")">@run.ExecutedAt.ToString("MMM d · HH:mm:ss")</span>
+                    <strong class="@Tone(run.Health)">@run.Health</strong>
+                    @if (evidence is not null && evidence.HasSameRules(reading))
+                    {
+                        var item = reading!.Assertions[slot];
+                        <span>@item.Name · @item.Observed</span>
+                    }
+                    else
+                    {
+                        <span>@(run.Message ?? "—")</span>
+                    }
+                </button>
+            }
+        </div>
+        @if (pages > 1)
+        {
+            <div class="hpm-pager">
+                <button type="button" class="hpm-btn" disabled="@(pageIndex == 0)" @onclick="@(() => _index = pageIndex - 1)">Newer</button>
+                <span>@(pageIndex + 1) / @pages</span>
+                <button type="button" class="hpm-btn" disabled="@(pageIndex + 1 == pages)" @onclick="@(() => _index = pageIndex + 1)">Older</button>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private const int PageSize = 25;
+    private int _index;
+    private string? _filter;
+
+    [Parameter] public IReadOnlyList<PulseCheckerHistoryEntry>? History { get; set; }
+    [Parameter] public bool Enabled { get; set; }
+    [Parameter] public string Outcome { get; set; } = string.Empty;
+    [Parameter] public PulseCheckerHistoryEntry? Selected { get; set; }
+    [Parameter] public EventCallback<PulseCheckerHistoryEntry> OnSelected { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_filter != Outcome)
+        {
+            _index = 0;
+            _filter = Outcome;
+        }
+    }
+
+    private static double?[] Series(List<PulseCheckerHistoryEntry> runs, PulseEvidence rules, int index) =>
+        runs.AsEnumerable().Reverse().Select(run =>
+            rules.HasSameRules(run.Evidence) && run.Evidence!.Assertions[index].Value is decimal value
+                ? (double?)value : null).ToArray();
+
+    private static string Tone(PulseCheckerHealth health) => health switch
+    {
+        PulseCheckerHealth.Healthy => "hpm-ok",
+        PulseCheckerHealth.Suspicious => "hpm-warn",
+        _ => "hpm-crit",
+    };
+
+    private static string X(int i, int count) =>
+        (count == 1 ? 240d : 5 + 470d * i / (count - 1)).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string Y(double value, double low, double high) =>
+        (high > low ? 74 - ((value - low) / (high - low)) * 68 : 40).ToString("0.##", CultureInfo.InvariantCulture);
+}

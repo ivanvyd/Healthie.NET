@@ -13,4 +13,8 @@ public record PulseCheckerResult(PulseCheckerHealth Health, string? Message = nu
     /// Gets a value indicating whether the pulse check was successful (Health is Healthy).
     /// </summary>
     public bool IsHealthy => Health == PulseCheckerHealth.Healthy;
+
+    /// <summary>The optional, bounded measurements supplied by the checker for this execution.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PulseEvidence? Evidence { get; init; }
 }

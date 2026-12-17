@@ -92,7 +92,11 @@ public sealed partial class HealthieDashboard
             return;
         }
 
-        _uptime = await _uptimeInsights.GetUptimeAsync(checkerName, UptimeWindow);
+        var uptime = await _uptimeInsights.GetUptimeAsync(checkerName, UptimeWindow);
+        if (checkerName == _selected)
+        {
+            _uptime = uptime;
+        }
     }
 
     /// <summary>Reads one page of the alert history, newest first.</summary>
@@ -103,7 +107,26 @@ public sealed partial class HealthieDashboard
             return;
         }
 
-        _alerts = await _alertInsights.GetAlertsAsync(_alertPage * AlertsPerPage, AlertsPerPage);
+        var query = ++_alertQuery;
+        _alertsError = false;
+        try
+        {
+            var alerts = await _alertInsights.GetAlertsAsync(_alertPage * AlertsPerPage, AlertsPerPage, _disposing.Token);
+            if (query == _alertQuery)
+            {
+                _alerts = alerts;
+                _selectedAlert = null;
+            }
+        }
+        catch (OperationCanceledException) when (_disposing.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (query == _alertQuery)
+            {
+                _alerts = null;
+                _alertsError = true;
+            }
+        }
     }
 
     /// <summary>The alerts this page shows, after the undelivered filter.</summary>
@@ -125,6 +148,7 @@ public sealed partial class HealthieDashboard
     private async Task GoToAlertPageAsync(int page)
     {
         _alertPage = Math.Clamp(page, 0, AlertPageCount - 1);
+        _alerts = null;
 
         await LoadAlertsAsync();
     }
@@ -139,12 +163,22 @@ public sealed partial class HealthieDashboard
     /// <summary>Reads what the library's own instruments have counted.</summary>
     private void LoadMetrics() => _metrics = _metricsInsights?.Snapshot();
 
+    private void ChangeSeverity(ChangeEventArgs args)
+    {
+        if (Options.AllowMutations && _settingsDraft is { } draft
+            && Enum.TryParse<PulseCheckerHealth>(args.Value?.ToString(), out var severity)
+            && severity is PulseCheckerHealth.Suspicious or PulseCheckerHealth.Unhealthy)
+        {
+            _settingsDraft = draft with { MinimumSeverity = severity };
+        }
+    }
+
     /// <summary>
     /// Applies the alerting settings in the form, from the next alert onwards.
     /// </summary>
     private void ApplyAlertSettings()
     {
-        if (_alertConfiguration is null || _settingsDraft is null)
+        if (!Options.AllowMutations || _alertConfiguration is null || _settingsDraft is null)
         {
             return;
         }
@@ -168,7 +202,7 @@ public sealed partial class HealthieDashboard
     /// </summary>
     private async Task SendTestAlertAsync()
     {
-        if (_alertConfiguration is null || _testing)
+        if (!Options.AllowMutations || _alertConfiguration is null || _testing)
         {
             return;
         }
@@ -179,12 +213,14 @@ public sealed partial class HealthieDashboard
         try
         {
             _testResult = await _alertConfiguration.SendTestAlertAsync();
-            AddEvent("TEST", Status.Ok, "Test alert sent to every sink");
+            var successes = _testResult.Count(sink => sink.IsHealthy);
+            AddEvent("TEST", successes > 0 && successes == _testResult.Count ? Status.Ok : Status.Warning,
+                $"Test alert accepted by {successes} of {_testResult.Count} sinks");
             await LoadAlertsAsync();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            _settingsError = $"Could not send the test alert: {ex.Message}";
+            _settingsError = "Could not send the test alert. Check your alerting configuration.";
         }
         finally
         {
@@ -199,7 +235,7 @@ public sealed partial class HealthieDashboard
     /// </remarks>
     private async Task ExplainAsync(string checkerName)
     {
-        if (_diagnosisInsights is null || _diagnosing)
+        if (!Options.AllowMutations || _diagnosisInsights is null || _diagnosing)
         {
             return;
         }
@@ -209,13 +245,18 @@ public sealed partial class HealthieDashboard
 
         try
         {
-            _diagnosis = await _diagnosisInsights.ExplainAsync(checkerName);
+            var result = await _diagnosisInsights.ExplainAsync(checkerName);
+            if (_selected == checkerName)
+            {
+                _diagnosis = result;
+            }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            // Shown rather than swallowed: a model that is misconfigured or out of quota should say
-            // so on the board, not leave a button that appears to do nothing.
-            _diagnosis = $"Could not explain this: {ex.Message}";
+            if (_selected == checkerName)
+            {
+                _diagnosis = "Explanation unavailable. Check the configured model.";
+            }
         }
         finally
         {

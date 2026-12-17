@@ -140,7 +140,7 @@ public class UnauthenticatedSurfaceWarningTests
     public async Task AnUngatedDashboardWithControlsOn_Warns()
     {
         var entries = await RunAsync(
-            services => services.AddHealthieUI(),
+            services => ConfigureDashboard(services),
             app => app.MapHealthieUI());
 
         Assert.True(
@@ -152,7 +152,7 @@ public class UnauthenticatedSurfaceWarningTests
     public async Task AReadOnlyDashboard_IsNotWarnedAt()
     {
         var entries = await RunAsync(
-            services => services.AddHealthieUI(options => options.AllowMutations = false),
+            services => ConfigureDashboard(services, false),
             app => app.MapHealthieUI());
 
         Assert.False(Warned(entries, "controls are on"));
@@ -162,10 +162,26 @@ public class UnauthenticatedSurfaceWarningTests
     public async Task ADashboardBehindAuthorization_IsNotWarnedAt()
     {
         var entries = await RunAsync(
-            services => services.AddHealthieUI(),
+            services => ConfigureDashboard(services),
             app => app.MapHealthieUI().RequireAuthorization());
 
         Assert.False(Warned(entries, "controls are on"));
+    }
+
+    [Fact]
+    public async Task ADashboardExplicitlyAllowingAnonymous_Warns()
+    {
+        var entries = await RunAsync(
+            services => ConfigureDashboard(services),
+            app => app.MapHealthieUI().RequireAuthorization().AllowAnonymous());
+
+        Assert.True(Warned(entries, "controls are on"));
+    }
+
+    private static void ConfigureDashboard(IServiceCollection services, bool allowMutations = true)
+    {
+        services.AddRazorComponents().AddInteractiveServerComponents();
+        services.AddHealthieUI(options => options.AllowMutations = allowMutations);
     }
 
     /// <summary>

@@ -13,7 +13,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 // The Linux emulator, rather than the Windows one: it starts faster and runs the same on CI and on
 // arm64. The data explorer is opt-in.
 var cosmos = builder.AddAzureCosmosDB("cosmos")
-    .RunAsPreviewEmulator(emulator => emulator.WithDataExplorer());
+    .RunAsEmulator(emulator => emulator.WithDataExplorer());
 
 var database = cosmos.AddCosmosDatabase("Healthie");
 

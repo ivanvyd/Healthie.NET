@@ -1,0 +1,88 @@
+@using System.Globalization
+
+@if (Evidence is { } evidence)
+{
+    var assertions = evidence.Assertions;
+    var slot = FocusIndex(evidence);
+    var focus = assertions[slot];
+    var baseline = At.HasValue ? evidence.FindLastPass(History, At.Value) : null;
+    var previous = baseline?.Evidence?.Assertions[slot];
+
+    <section class="hpm-receipt @ResultClass(focus)" aria-label="Check evidence">
+        <h3>@focus.Name · @ResultLabel(focus)</h3>
+        <div class="hpm-observation">
+            <strong>@focus.Observed</strong>
+            <span>Expected @focus.Expected</span>
+        </div>
+        @if (focus.Value is decimal reading && focus.Comparison != PulseComparison.Equal)
+        {
+            var low = Math.Min(0d, Math.Min((double)reading, (double)(previous?.Value ?? focus.Limit)));
+            low = Math.Min(low, (double)focus.Limit);
+            var high = Math.Max(0d, Math.Max((double)reading, (double)(previous?.Value ?? focus.Limit)));
+            high = Math.Max(high, (double)focus.Limit);
+            <div class="hpm-scale" aria-hidden="true">
+                <i class="hpm-limit" style="left:@Offset(focus.Limit, low, high)"></i>
+                @if (previous?.Value is decimal prior)
+                {
+                    <i class="hpm-prior" style="left:@Offset(prior, low, high)"></i>
+                }
+                <i class="hpm-now" style="left:@Offset(reading, low, high)"></i>
+            </div>
+        }
+        <table class="hpm-evidence">
+            <thead>
+                <tr><th scope="col">Assertion</th><th scope="col">Expected</th><th scope="col">Observed</th><th scope="col">Result</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var item in assertions)
+                {
+                    <tr class="@ResultClass(item)">
+                        <th scope="row">@item.Name</th>
+                        <td>@item.Expected</td>
+                        <td>@item.Observed</td>
+                        <td>@ResultLabel(item)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (previous is not null && baseline is not null)
+        {
+            <strong>Last comparable pass</strong>
+            <p>@baseline.ExecutedAt.ToString("u") · @previous.Name: @previous.Observed</p>
+        }
+        else
+        {
+            <p>No earlier pass under the same rules in retained history.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public PulseEvidence? Evidence { get; set; }
+    [Parameter] public DateTime? At { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<PulseCheckerHistoryEntry> History { get; set; } = [];
+
+    // Both the graph and the comparison use this assertion slot, and only
+    // measurements from runs with identical ordered rules may share a slot.
+    internal static int FocusIndex(PulseEvidence evidence)
+    {
+        int? missing = null;
+        for (var i = 0; i < evidence.Assertions.Count; i++)
+        {
+            var result = evidence.Assertions[i].Passed;
+            if (result == false) return i;
+            if (result is null) missing ??= i;
+        }
+        return missing ?? evidence.Assertions.Count - 1;
+    }
+
+    private static string ResultClass(PulseAssertion item) =>
+        item.Passed switch { true => "hpm-ok", false => "hpm-crit", _ => "hpm-paused" };
+
+    private static string ResultLabel(PulseAssertion item) =>
+        item.Passed switch { true => "Passed", false => "Failed", _ => "No reading" };
+
+    private static string Offset(decimal value, double low, double high) =>
+        (high > low ? 3 + 94 * (((double)value - low) / (high - low)) : 50)
+            .ToString("0.##", CultureInfo.InvariantCulture) + "%";
+}

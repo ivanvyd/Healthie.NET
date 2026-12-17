@@ -11,4 +11,9 @@ namespace Healthie.Abstractions.Models;
 public record PulseCheckerHistoryEntry(
     PulseCheckerHealth Health,
     string? Message,
-    DateTime ExecutedAt);
+    DateTime ExecutedAt)
+{
+    /// <summary>The optional, bounded measurements supplied by the checker for this execution.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PulseEvidence? Evidence { get; init; }
+}

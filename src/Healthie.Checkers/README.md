@@ -66,3 +66,28 @@ builder.Services.AddHttpClient(HttpPulseChecker.HttpClientName, client =>
 ```
 
 The request reads headers only — a health endpoint that returns a body is common, and downloading it to discard it is work this check does not need to do.
+
+## Named HTTP assertions
+
+A reporting endpoint can return 200 while its replica is behind. Use the separate opt-in checker to inspect one public numeric metric and keep the readings with each execution:
+
+```csharp
+builder.Services.AddHealthieHttpAssertions(
+    "Reporting API",
+    new Uri("https://reporting.internal/health"),
+    PulseSchedule.Every(TimeSpan.FromMinutes(1)),
+    new HttpAssertions
+    {
+        MaximumResponseTime = TimeSpan.FromMilliseconds(400),
+        Metric = new JsonMetric("Data freshness", "replicationLagSeconds", 30, "s"),
+    });
+```
+
+For `{"replicationLagSeconds":94}`, the status can pass while **Data freshness** fails: expected ≤ 30 s, observed 94 s. This measures lag, not its cause.
+
+- The status must match `ExpectedStatus` (default: 200). The optional time limit is **exclusive** and measures time to headers, including retries. The metric limit is **inclusive**. An unavailable reading does not pass.
+- The body is read only for the expected status and only when a metric is configured. Use one case-sensitive, top-level property in a UTF-8 JSON object, with a plain JSON number (up to 28 digits, no exponent). Missing, duplicate, nonnumeric, invalid or oversized readings fail closed. The maximum depth is 16; `MaximumBodyBytes` defaults to 16 KiB and cannot exceed 64 KiB.
+- Use a trusted, absolute HTTP(S) URL without credentials, query or fragment. Configure authentication and timeout on the dedicated `HttpAssertionPulseChecker.HttpClientName` client. A finite timeout covers the body too; the fallback for an infinite timeout is 100 seconds. The standard handler disables redirects and cookies. Custom handlers must enforce their own policy. The named client is shared by all assertion targets: do not put credentials in `DefaultRequestHeaders`. In a handler, send credentials only when the request URI matches the intended scheme, host and port.
+- Only select non-sensitive numbers, labels and units. Treat these as public: the checker records them, not the body, headers, URL or error text. Other services, including custom HTTP handlers, may have their own logging.
+- Read `state.LastResult?.Evidence?.Assertions` or `entry.Evidence?.Assertions` on retained history. `evidence.FindLastPass(state.History, entry.ExecutedAt)` returns only a strictly earlier passing execution with the same ordered rules and source. Increment `Revision` when external routing or evaluator behavior changes. No comparable run means no baseline.
+- Replace `IHttpAssertionEvaluator` with a singleton for custom rules. It receives numeric observations only. Existing `IStateProvider` implementations still own persistence, history and retention. Any custom checker can set `PulseCheckerResult.Evidence` with a `PulseEvidence` containing one to eight `PulseAssertion` values. Existing checkers need no changes.

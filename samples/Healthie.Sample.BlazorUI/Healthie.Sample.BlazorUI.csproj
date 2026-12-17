@@ -4,7 +4,6 @@
 
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AzureCosmosDisableNewtonsoftJsonCheck>true</AzureCosmosDisableNewtonsoftJsonCheck>
     <UserSecretsId>8ebb0e22-6cf3-4158-8981-1880eaa8d050</UserSecretsId>
   </PropertyGroup>
 
@@ -16,10 +15,6 @@
     <ProjectReference Include="..\..\src\Healthie.Alerting\Healthie.Alerting.csproj" />
     <ProjectReference Include="..\..\src\Healthie.Uptime\Healthie.Uptime.csproj" />
     <ProjectReference Include="..\..\src\Healthie.LeaderElection\Healthie.LeaderElection.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Newtonsoft.Json" />
   </ItemGroup>
 
 </Project>

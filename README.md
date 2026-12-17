@@ -452,7 +452,11 @@ builder.Services.AddHealthieUI(options =>
     options.DashboardTitle = "My App Health";
 });
 
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 var app = builder.Build();
+app.UseStaticFiles();
+// app.MapStaticAssets(); // Also call on .NET 10+ to serve the Blazor runtime.
+app.UseAntiforgery();
 app.MapControllers();
 app.MapHealthieUI().RequireAuthorization("AdminPolicy");
 app.Run();
@@ -586,11 +590,29 @@ builder.Services.AddHealthieUI(options =>
 
 **3. Map the endpoint (standalone hosting):**
 
-The dashboard is always served at `/healthie/dashboard`.
+For a standalone dashboard, register the interactive server runtime before building your app:
 
 ```csharp
-app.MapHealthieUI();
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+
+var app = builder.Build();
+app.UseStaticFiles();
+// app.MapStaticAssets(); // Also call on .NET 10+ to serve the Blazor runtime.
+app.UseAntiforgery();
+app.MapHealthieUI(); // /healthie/dashboard and its live connection
 ```
+
+For .NET 10+, call `app.MapStaticAssets()`. In a standalone web project without its
+own Razor files, also set `<RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>` in the
+project file to include the Blazor runtime script. Map the dashboard directly on the app,
+not a route group. For an application mounted under a URL prefix, call
+`app.UsePathBase("/prefix")` and then `app.UseRouting()` explicitly, before authentication,
+authorization, and antiforgery. This lets routing match the dashboard and its live endpoints
+after the prefix has been removed.
+
+Do not also map another Blazor server hub. In an existing Blazor app, use the
+`HealthieDashboard` component on one of the host's Razor pages instead.
+Apply authentication and authorization middleware before antiforgery when using a protected route.
 
 **4. (Optional) Require authorization:**
 

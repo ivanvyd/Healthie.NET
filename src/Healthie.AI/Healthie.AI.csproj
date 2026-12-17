@@ -9,6 +9,7 @@
   <ItemGroup>
     <!-- Abstractions only: the host chooses and registers the provider. -->
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="System.Text.Json" Condition="'$(TargetFramework)' == 'net8.0'" />
   </ItemGroup>
 
   <ItemGroup>

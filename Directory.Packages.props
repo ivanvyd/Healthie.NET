@@ -34,12 +34,16 @@
     <!-- 2.0 is in preview and tracks a release-candidate protocol revision; stay on stable. -->
     <PackageVersion Include="ModelContextProtocol" Version="2.2.0" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
+    <!-- AI.Abstractions brings older System.Text.Json on net8.0. Pin the patched floor in
+         AI and MCP without changing the dependency graph of unrelated packages. -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16"
+                    Condition="'$(MSBuildProjectName)' == 'Healthie.AI' Or '$(MSBuildProjectName)' == 'Healthie.Mcp'" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="Coravel" Version="6.0.2" />
     <PackageVersion Include="Cronos" Version="0.13.0" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.12" />
     <PackageVersion Include="Hangfire.Core" Version="1.8.25" />
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.0" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageVersion Include="Npgsql" Version="10.0.3" />
     <!--
@@ -57,8 +61,8 @@
 
   <!-- Sample-only dependencies -->
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.5.4" />
-    <PackageVersion Include="Aspire.Hosting.Azure.CosmosDB" Version="13.5.4" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Hosting.Azure.CosmosDB" Version="13.6.5" />
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="10.2.3" />
   </ItemGroup>
 

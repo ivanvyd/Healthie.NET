@@ -35,13 +35,13 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// </remarks>
     private const int MaxEvents = 200;
 
+    // One short strip per row; the History view still exposes the full retained list.
+    private const int StripLength = 20;
+
     /// <summary>How often the clock and the relative timestamps are refreshed.</summary>
     private static readonly TimeSpan ClockInterval = TimeSpan.FromSeconds(1);
 
     private static readonly PulseInterval[] Intervals = Enum.GetValues<PulseInterval>();
-
-    /// <summary>Unique per instance so two dashboards on one page cannot share an SVG pattern id.</summary>
-    private readonly string _traceId = $"hpm-trace-{Guid.NewGuid():N}";
 
     private readonly List<EventEntry> _events = [];
     private readonly SemaphoreSlim _loadLock = new(1, 1);
@@ -66,6 +66,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     private bool _isLoading = true;
     private string? _loadError;
     private bool _initialized;
+    private bool _interactive;
     private bool _showAbout;
     private bool _showLog;
     private bool _asCards;
@@ -112,19 +113,20 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     /// <summary>What the middle column is showing.</summary>
     /// <remarks>
-    /// A view rather than a panel that pushes the board down. The alerts list used to open as a
-    /// full-width band above everything, which displaced every row on the page and had nowhere to sit
-    /// once the side menu existed. Views switch what the middle column renders and leave the menu and
-    /// the detail panel where they are.
+    /// Only the current view is mounted. Selection and filters live on the dashboard, so
+    /// switching views doesn't re-fetch the provider state or discard a filter.
     /// </remarks>
     private enum BoardView
     {
+        Overview,
         Checkers,
+        History,
         Alerts,
+        Configuration,
         Metrics,
     }
 
-    private BoardView _view = BoardView.Checkers;
+    private BoardView _view = BoardView.Overview;
 
     /// <summary>What is in the cron box, which is not the stored schedule until it is applied.</summary>
     private string? _cronDraft;
@@ -148,7 +150,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// </remarks>
     private DateTime _now = DateTime.UtcNow;
 
-    private Status _overall = Status.Ok;
+    private Status _overall = Status.Paused;
     private Task? _clockLoop;
 
     /// <summary>Every tag in use, for the filter dropdown.</summary>
@@ -187,33 +189,13 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     private PulseCheckerState? _selectedState =>
         _selected is not null && _states.TryGetValue(_selected, out var state) ? state : null;
 
-    private string OverallLabel
-    {
-        get
-        {
-            if (_loadError is not null)
-            {
-                return "STATUS UNAVAILABLE";
-            }
-
-            var unhealthy = _states.Values.Count(s => HealthOf(s) == PulseCheckerHealth.Unhealthy);
-            if (unhealthy > 0)
-            {
-                return $"{unhealthy} FAILING";
-            }
-
-            var suspicious = _states.Values.Count(s => HealthOf(s) == PulseCheckerHealth.Suspicious);
-
-            return suspicious > 0 ? $"{suspicious} SUSPICIOUS" : "ALL SYSTEMS OK";
-        }
-    }
-
-    private string TraceColor => _overall switch
-    {
-        Status.Critical => "var(--hpm-crit)",
-        Status.Warning => "var(--hpm-warn)",
-        _ => "var(--hpm-ok)",
-    };
+    private string OverallLabel =>
+        _loadError is not null ? "STATUS UNAVAILABLE" :
+        _isLoading ? "Loading" :
+        _states.Count == 0 ? "No checks" :
+        _overall == Status.Critical ? "Unhealthy" :
+        _overall == Status.Warning ? "Suspicious" :
+        _inactive == _states.Count ? "Paused or pending" : "Healthy";
 
     /// <summary>
     /// How many checks a minute the active checkers add up to.
@@ -230,9 +212,6 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     /// <summary>How many active checkers run on a cron expression instead of a rate.</summary>
     private int CronCheckerCount => _states.Values.Count(state => state.IsActive && state.EffectiveSchedule.IsCron);
-
-    /// <summary>How many runs the sparkline can show, which is however many are kept.</summary>
-    private int HistoryWindow => _states.Count == 0 ? 0 : _states.Values.Max(s => s.History.Count);
 
     /// <inheritdoc />
     protected override async Task OnInitializedAsync()
@@ -291,7 +270,21 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if ((!_activateLogDialog || !_showLog) && (!_activateAboutDialog || !_showAbout))
+        if (firstRender)
+        {
+            // The prerender already contains all rows, but controls cannot accept
+            // input until the interactive renderer has attached to this circuit.
+            _interactive = true;
+            StateHasChanged();
+        }
+
+        if (_focusPage)
+        {
+            _focusPage = false;
+            await _pageTitle.FocusAsync();
+        }
+
+        if (!_focusDetail && !_activateDrawer && (!_activateLogDialog || !_showLog) && (!_activateAboutDialog || !_showAbout))
         {
             return;
         }
@@ -299,6 +292,18 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
         _dialogModule ??= await JS.InvokeAsync<IJSObjectReference>(
             "import",
             "./_content/Healthie.NET.Dashboard/healthie.js");
+
+        if (_focusDetail)
+        {
+            _focusDetail = false;
+            await _dialogModule.InvokeVoidAsync("focusStackedDetail", _detail);
+        }
+
+        if (_activateDrawer && _drawerOpen)
+        {
+            _activateDrawer = false;
+            await _dialogModule.InvokeVoidAsync("activateDialog", _drawer, _drawerOpener);
+        }
 
         if (_activateLogDialog && _showLog)
         {
@@ -351,6 +356,10 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
         _states = [];
         _displayNames = [];
         _filtered = [];
+        _groups = [];
+        _visibleGroups = [];
+        _tags = [];
+        PulseRate = "—";
         _selected = null;
         _isLoading = false;
         _loadError = message;
@@ -509,6 +518,11 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
                 StringComparison.OrdinalIgnoreCase));
         }
 
+        if (!string.IsNullOrEmpty(_stateFilter))
+        {
+            filtered = filtered.Where(entry => StateLabel(entry.Value) == _stateFilter);
+        }
+
         // Pinned first, then by name. Pinning is only useful if it survives the sort.
         _filtered =
         [
@@ -517,11 +531,36 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
                 .ThenBy(entry => DisplayNameOf(entry.Key), StringComparer.OrdinalIgnoreCase)
         ];
 
-        var healths = _states.Values.Select(HealthOf).ToList();
-        _overall =
-            healths.Contains(PulseCheckerHealth.Unhealthy) ? Status.Critical :
-            healths.Contains(PulseCheckerHealth.Suspicious) ? Status.Warning :
-            Status.Ok;
+        // Cache the non-clock data once per change, not once per second per circuit.
+        _tags = [.. AllTags];
+        _groups = [.. NavGroups()];
+        _visibleGroups = _sectionByGroup ? [.. GroupedRows()] : [];
+        _healthy = _suspicious = _unhealthy = _inactive = 0;
+        _overall = Status.Ok;
+        foreach (var state in _states.Values)
+        {
+            // A paused check no longer counts as active, but its last bad result
+            // must still affect the aggregate ECG, just as it did before.
+            if (state.LastResult?.Health == PulseCheckerHealth.Unhealthy)
+            {
+                _overall = Status.Critical;
+            }
+            else if (_overall != Status.Critical && state.LastResult?.Health == PulseCheckerHealth.Suspicious)
+            {
+                _overall = Status.Warning;
+            }
+
+            if (!state.IsActive || state.LastResult is null) _inactive++;
+            else if (state.LastResult.Health == PulseCheckerHealth.Unhealthy) _unhealthy++;
+            else if (state.LastResult.Health == PulseCheckerHealth.Suspicious) _suspicious++;
+            else _healthy++;
+        }
+
+        PulseRate = $"{ChecksPerMinute} checks/min" + (CronCheckerCount > 0 ? $" · {CronCheckerCount} cron" : "");
+        if (_overall == Status.Ok && _inactive == _states.Count)
+        {
+            _overall = Status.Paused;
+        }
 
         StateHasChanged();
     }
@@ -553,17 +592,16 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// <summary>One group's checkers, and the tallies its header shows.</summary>
     private sealed record CheckerGroup(string Name, List<KeyValuePair<string, PulseCheckerState>> Rows)
     {
-        public int Healthy => Rows.Count(r => HealthOf(r.Value) == PulseCheckerHealth.Healthy);
-
-        public int Suspicious => Rows.Count(r => HealthOf(r.Value) == PulseCheckerHealth.Suspicious);
-
-        public int Failing => Rows.Count(r => HealthOf(r.Value) == PulseCheckerHealth.Unhealthy);
+        public int Healthy { get; } = Rows.Count(r => StatusOf(r.Value) == Status.Ok);
+        public int Suspicious { get; } = Rows.Count(r => StatusOf(r.Value) == Status.Warning);
+        public int Failing { get; } = Rows.Count(r => StatusOf(r.Value) == Status.Critical);
+        public int Inactive => Rows.Count - Healthy - Suspicious - Failing;
 
         /// <summary>The worst state in the group, which is what its header reports.</summary>
         public Status Worst =>
             Failing > 0 ? Status.Critical :
             Suspicious > 0 ? Status.Warning :
-            Status.Ok;
+            Healthy > 0 ? Status.Ok : Status.Paused;
     }
 
     private void ToggleGroup(string tag)
@@ -573,8 +611,6 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
             _collapsedGroups.Add(tag);
         }
     }
-
-    private void ToggleView() => _asCards = !_asCards;
 
     private void ToggleGrouping()
     {
@@ -600,35 +636,31 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
             .OrderBy(group => group.Name == UngroupedName)
             .ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase);
 
-    private Task ShowEverythingAsync()
-    {
-        _view = BoardView.Checkers;
-        _navSection = null;
-        Refresh();
-
-        return Task.CompletedTask;
-    }
-
     /// <summary>Narrows the list to one group, or back to everything when it is picked again.</summary>
-    private Task ShowGroupAsync(string group)
+    private async Task ShowGroupAsync(string group)
     {
+        await CloseDrawerAsync();
         _view = BoardView.Checkers;
         _navSection = string.Equals(_navSection, group, StringComparison.OrdinalIgnoreCase) ? null : group;
         Refresh();
-
-        return Task.CompletedTask;
     }
 
     /// <summary>Switches the middle column, loading whatever the view needs on the way in.</summary>
     private async Task ShowViewAsync(BoardView view)
     {
-        // Picking the view you are already on goes back to the checkers, so every menu entry toggles
-        // and none of them is a trap.
-        _view = _view == view ? BoardView.Checkers : view;
+        await CloseDrawerAsync();
+        _view = view;
+        _focusPage = true;
+
+        if (view == BoardView.Overview)
+        {
+            _navSection = null;
+        }
 
         switch (_view)
         {
             case BoardView.Alerts:
+                _alerts = null;
                 _alertPage = 0;
                 await LoadAlertsAsync();
                 break;
@@ -656,8 +688,17 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// </remarks>
     private async Task SelectAsync(string? name)
     {
+        if (name != _selected)
+        {
+            _tagDraft = _groupDraft = null;
+            _isNamingGroup = false;
+        }
+
         _selected = name;
+        _run = null;
+        _outcome = string.Empty;
         _diagnosis = null;
+        _uptime = null;
 
         // The cron box follows the selection: left alone it would show one checker's expression
         // while Enter applied it to another.
@@ -735,6 +776,11 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task TogglePinAsync(string name, bool isPinned)
     {
+        if (!Options.AllowMutations)
+        {
+            return;
+        }
+
         await DashboardService.SetPinnedAsync(name, !isPinned);
         AddEvent("PIN", Status.Ok, $"{DisplayNameOf(name)} {(isPinned ? "unpinned" : "pinned")}");
     }
@@ -742,7 +788,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// <summary>Adds whatever is in the tag box to the selected checker.</summary>
     private async Task AddTagAsync()
     {
-        if (_selected is null || string.IsNullOrWhiteSpace(_tagDraft) || _selectedState is not { } state)
+        if (!Options.AllowMutations || _selected is null || string.IsNullOrWhiteSpace(_tagDraft) || _selectedState is not { } state)
         {
             return;
         }
@@ -755,7 +801,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task RemoveTagAsync(string tag)
     {
-        if (_selected is null || _selectedState is not { } state)
+        if (!Options.AllowMutations || _selected is null || _selectedState is not { } state)
         {
             return;
         }
@@ -784,7 +830,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// <summary>Moves the selected checker into an existing group, or out of all of them.</summary>
     private async Task OnGroupChanged(ChangeEventArgs args)
     {
-        if (_selected is null)
+        if (!Options.AllowMutations || _selected is null)
         {
             return;
         }
@@ -805,7 +851,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task CommitNewGroupAsync()
     {
-        if (_selected is null || string.IsNullOrWhiteSpace(_groupDraft))
+        if (!Options.AllowMutations || _selected is null || string.IsNullOrWhiteSpace(_groupDraft))
         {
             _isNamingGroup = false;
             return;
@@ -841,22 +887,37 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task TriggerAllAsync()
     {
+        if (!Options.AllowMutations)
+        {
+            return;
+        }
+
         await DashboardService.TriggerAllAsync();
         AddEvent("RUN", Status.Ok, "All checkers triggered manually");
     }
 
-    private async Task StartAllAsync() => await DashboardService.StartAllAsync();
+    private Task StartAllAsync() => Options.AllowMutations ? DashboardService.StartAllAsync() : Task.CompletedTask;
 
-    private async Task StopAllAsync() => await DashboardService.StopAllAsync();
+    private Task StopAllAsync() => Options.AllowMutations ? DashboardService.StopAllAsync() : Task.CompletedTask;
 
     private async Task TriggerCheckerAsync(string name)
     {
+        if (!Options.AllowMutations)
+        {
+            return;
+        }
+
         await DashboardService.TriggerAsync(name);
         AddEvent("RUN", Status.Ok, $"{DisplayNameOf(name)} triggered manually");
     }
 
     private async Task ToggleCheckerAsync(string name, bool isActive)
     {
+        if (!Options.AllowMutations)
+        {
+            return;
+        }
+
         if (isActive)
         {
             await DashboardService.StopAsync(name);
@@ -869,13 +930,18 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task ResetCheckerAsync(string name)
     {
+        if (!Options.AllowMutations)
+        {
+            return;
+        }
+
         await DashboardService.ResetAsync(name);
         AddEvent("RESET", Status.Warning, $"{DisplayNameOf(name)} state reset to healthy");
     }
 
     private async Task OnIntervalChanged(ChangeEventArgs args)
     {
-        if (_selected is null || !Enum.TryParse<PulseInterval>(args.Value?.ToString(), out var interval))
+        if (!Options.AllowMutations || _selected is null || !Enum.TryParse<PulseInterval>(args.Value?.ToString(), out var interval) || !Enum.IsDefined(interval))
         {
             return;
         }
@@ -895,7 +961,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
     /// </remarks>
     private async Task ApplyCronAsync()
     {
-        if (_selected is null)
+        if (!Options.AllowMutations || _selected is null)
         {
             return;
         }
@@ -939,7 +1005,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
 
     private async Task OnThresholdChanged(ChangeEventArgs args)
     {
-        if (_selected is null ||
+        if (!Options.AllowMutations || _selected is null ||
             !uint.TryParse(args.Value?.ToString(), out var threshold))
         {
             return;
@@ -971,7 +1037,7 @@ public sealed partial class HealthieDashboard : IAsyncDisposable
         state.LastResult?.Health ?? PulseCheckerHealth.Healthy;
 
     private static Status StatusOf(PulseCheckerState state) =>
-        !state.IsActive ? Status.Paused : StatusOf(HealthOf(state));
+        !state.IsActive || state.LastResult is null ? Status.Paused : StatusOf(HealthOf(state));
 
     private static Status StatusOf(PulseCheckerHealth health) => health switch
     {
