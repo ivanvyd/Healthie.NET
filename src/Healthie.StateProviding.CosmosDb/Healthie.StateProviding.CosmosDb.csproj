@@ -4,11 +4,12 @@
     <PackageId>Healthie.NET.CosmosDb</PackageId>
     <Description>Azure CosmosDB state provider for Healthie.NET -- persists pulse checker state to CosmosDB for durable cross-restart storage.</Description>
     <PackageTags>$(HealthieCommonTags);cosmosdb;azure</PackageTags>
-    <AzureCosmosDisableNewtonsoftJsonCheck>true</AzureCosmosDisableNewtonsoftJsonCheck>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Cosmos" />
+    <!-- The Cosmos SDK checks for this assembly when consumers build their app. -->
+    <PackageReference Include="Newtonsoft.Json" />
   </ItemGroup>
 
   <ItemGroup>

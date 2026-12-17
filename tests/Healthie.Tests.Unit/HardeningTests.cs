@@ -1,6 +1,5 @@
 using Healthie.Api.Controllers;
 using Healthie.StateProviding.Relational;
-using System.Text.RegularExpressions;
 
 namespace Healthie.Tests.Unit;
 
@@ -9,38 +8,6 @@ namespace Healthie.Tests.Unit;
 /// </summary>
 public class HardeningTests
 {
-    /// <summary>
-    /// The dashboard page is the one place in the library that builds HTML as a string instead of
-    /// letting Razor build it, and the title went in unencoded.
-    /// </summary>
-    [Fact]
-    public void ADashboardTitle_CannotCloseTheTitleElement()
-    {
-        var page = Healthie.Dashboard.StartupExtensions.BuildPage("</title><script>alert(1)</script>");
-
-        // One closing title tag: the one the page itself writes.
-        Assert.Single(Regex.Matches(page, "</title>", RegexOptions.IgnoreCase));
-        Assert.DoesNotContain("<script>alert", page, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void ADashboardTitle_IsStillShownWhenItIsOrdinary()
-    {
-        Assert.Contains(
-            "<title>Payments Health</title>",
-            Healthie.Dashboard.StartupExtensions.BuildPage("Payments Health"),
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void NoDashboardTitle_FallsBackToTheDefault()
-    {
-        Assert.Contains(
-            "<title>System Health</title>",
-            Healthie.Dashboard.StartupExtensions.BuildPage(null),
-            StringComparison.Ordinal);
-    }
-
     /// <summary>
     /// A checker name comes from the route, so a caller picks it, and the not-found branch logs it
     /// precisely when it matches nothing. Percent-encoded CR and LF arrive here decoded, and a log

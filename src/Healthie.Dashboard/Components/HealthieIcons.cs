@@ -24,6 +24,14 @@ internal static class HealthieIcons
     public static MarkupString LayoutGrid => Svg(
         "<rect x='3' y='3' width='7' height='7' rx='1'/><rect x='14' y='3' width='7' height='7' rx='1'/><rect x='3' y='14' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/>");
 
+    public static MarkupString Pulse => Svg("<path d='M1 12h6l3-8 4 16 3-8h6'/>");
+
+    public static MarkupString Bell => Svg(
+        "<path d='M18 9a6 6 0 0 0-12 0c0 7-3 7-3 8h18c0-1-3-1-3-8ZM10 21h4'/>");
+
+    public static MarkupString Settings => Svg(
+        "<path d='M3 6h4m4 0h10M3 18h10m4 0h4M7 4v4h4V4ZM13 16v4h4v-4Z'/>");
+
     // Action icons
     public static MarkupString Play => Svg(
         "<polygon points='5 3 19 12 5 21 5 3'/>");

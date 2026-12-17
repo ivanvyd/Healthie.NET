@@ -23,12 +23,15 @@ function focusableElements(dialog) {
         .filter(element => element.getClientRects().length > 0);
 }
 
-export function activateDialog(dialog) {
+export function activateDialog(dialog, opener) {
     if (!dialog || dialogState.has(dialog)) return;
 
-    const returnFocus = document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    // On a slow circuit the user might already have moved from the opener to
+    // an item in the drawer before the module finishes loading. Keep that
+    // intentional focus and still return to the opener when the drawer closes.
+    const active = document.activeElement;
+    const returnFocus = opener instanceof HTMLElement ? opener
+        : active instanceof HTMLElement ? active : null;
 
     const trapFocus = event => {
         if (event.key !== 'Tab') return;
@@ -56,8 +59,11 @@ export function activateDialog(dialog) {
     dialogState.set(dialog, { returnFocus, trapFocus });
     dialog.addEventListener('keydown', trapFocus);
 
-    const first = focusableElements(dialog)[0] ?? dialog;
-    first.focus();
+    if (!dialog.contains(active)) {
+        const first = focusableElements(dialog)[0] ?? dialog;
+        first.focus();
+    }
+    dialog.dataset.hpmFocusTrap = 'active';
 }
 
 export function deactivateDialog(dialog) {
@@ -66,8 +72,20 @@ export function deactivateDialog(dialog) {
 
     dialog.removeEventListener('keydown', state.trapFocus);
     dialogState.delete(dialog);
+    delete dialog.dataset.hpmFocusTrap;
 
     if (state.returnFocus?.isConnected) {
         state.returnFocus.focus();
+    }
+}
+
+// Only move focus when the receipt has wrapped below the list. On a wide screen
+// leave it on the selected row, so the keyboard can keep traversing the ledger.
+export function focusStackedDetail(detail) {
+    if (!detail || !detail.previousElementSibling) return;
+    const previous = detail.previousElementSibling.getBoundingClientRect();
+    if (detail.getBoundingClientRect().top >= previous.bottom - 1) {
+        detail.focus({ preventScroll: true });
+        detail.scrollIntoView({ block: 'start' });
     }
 }

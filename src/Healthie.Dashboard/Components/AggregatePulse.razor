@@ -1,0 +1,48 @@
+@* The live waveform and the preview use exactly the same path and tile size. *@
+<div class="hpm-trace-wrap @Tone @(Preview ? "hpm-preview" : "")">
+    <div class="hpm-trace">
+        <div class="hpm-trace-scale">
+            @*
+                One beat, tiled across the width and scrolled by exactly one tile.
+
+                Deliberately no viewBox: with one, the tile is 220 user units that only measure
+                220 CSS pixels at one particular window width, so the scroll -- which moves a
+                fixed 220px -- drifts out of step with the pattern and visibly jumps once a
+                cycle. Without one, a user unit is a pixel at every width, and the loop is
+                seamless. It also stops the trace being squashed horizontally on a narrow
+                window, which is what made the line look jagged.
+
+                The curves are the P and T waves, which are round in a real trace; only the QRS
+                spike in the middle is drawn with corners, because that part genuinely is sharp.
+            *@
+            <svg aria-hidden="true" focusable="false">
+                <defs>
+                    <pattern id="@_traceId" x="0" y="0" width="220" height="64" patternUnits="userSpaceOnUse">
+                        <path d="M0,40 L46,40
+                                 C52,40 52,33.5 57,33.5 C62,33.5 62,40 68,40
+                                 L74,40 L78,35 L83,13 L89,55 L93,37 L97,40
+                                 L112,40
+                                 C124,40 126,29.5 133,29.5 C140,29.5 141,40 152,40
+                                 L220,40"
+                              fill="none" stroke="var(--hpm-status)" stroke-width="1.8"
+                              stroke-linejoin="round" stroke-linecap="round" />
+                    </pattern>
+                </defs>
+                <rect x="0" y="0" width="100%" height="64" fill="url(#@_traceId)" />
+            </svg>
+        </div>
+    </div>
+    <div class="hpm-trace-label">
+        <strong class="hpm-overall" role="@(Preview ? null : "status")">@Label</strong>
+        <span>@Rate</span>
+    </div>
+</div>
+
+@code {
+    private readonly string _traceId = $"hpm-trace-{Guid.NewGuid():N}";
+
+    [Parameter, EditorRequired] public string Tone { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Rate { get; set; } = string.Empty;
+    [Parameter] public bool Preview { get; set; }
+}

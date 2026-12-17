@@ -1,4 +1,4 @@
-﻿@* Healthie.NET dashboard -- Pulse Monitor. *@
+@* Healthie.NET dashboard -- Evidence Ledger. *@
 @implements IAsyncDisposable
 @using Healthie.Abstractions.Extensions
 @using Healthie.Dashboard.Components
@@ -14,130 +14,9 @@
     <link href="_content/Healthie.NET.Dashboard/healthie.css" rel="stylesheet" />
 </HeadContent>
 
-<div class="healthie-dashboard" data-hpm="@(_isDarkMode ? "dark" : "light")">
+<div class="healthie-dashboard @(_navOpen ? "" : "hpm-body--nav-collapsed") @(_drawerOpen ? "hpm-drawer-open" : "")"
+     data-hpm="@(_isDarkMode ? "dark" : "light")" aria-busy="@(!_interactive || _isLoading ? "true" : "false")">
 
-    <header class="hpm-header">
-        <div class="hpm-header-inner">
-            <div class="hpm-brand @StatusClass(_overall)">
-                <span class="hpm-led" aria-hidden="true"></span>
-                <span class="hpm-wordmark">@WordMark</span>
-            </div>
-            <span class="hpm-overall @StatusClass(_overall)" role="status">@OverallLabel</span>
-
-            <div class="hpm-spacer"></div>
-
-            <span class="hpm-clock" title="Every time on this dashboard is UTC, so it reads the same wherever you are">
-                @_now.ToString("HH:mm:ss") UTC
-            </span>
-
-            @if (AllTags.Any())
-            {
-                <div class="hpm-field hpm-field--inline">
-                    <select class="hpm-select hpm-tag-filter" aria-label="Filter checkers by tag"
-                            title="Show only the checkers carrying a tag"
-                            value="@(_tagFilter ?? string.Empty)" @onchange="OnTagFilterChanged">
-                        <option value="">ALL TAGS</option>
-                        @foreach (var tag in AllTags)
-                        {
-                            <option value="@tag" selected="@(tag == _tagFilter)">@tag</option>
-                        }
-                    </select>
-                </div>
-            }
-
-            <div class="hpm-search">
-                <span class="hpm-search-icon" aria-hidden="true">@HealthieIcons.Search</span>
-                <input type="text" placeholder="Search" aria-label="Search checkers"
-                       title="Filter the list by checker name"
-                       value="@_searchFilter" @oninput="OnSearchInput" />
-            </div>
-
-            @*
-                Only when something is elected: an application with no leader election installed has
-                one replica running everything, and a permanent LEADER badge there would reassure
-                about a problem nobody has.
-            *@
-            @if (_leadershipInsights is not null)
-            {
-                <span class="hpm-replica @(IsLeader ? "hpm-replica--leader" : "hpm-replica--follower")"
-                      role="status"
-                      title="@(IsLeader
-                          ? $"This replica ({_leadershipInsights.ReplicaId}) holds the lease, so it is the one running the checks."
-                          : $"This replica ({_leadershipInsights.ReplicaId}) is a follower. Another replica runs the checks; the states below are shared.")">
-                    @(IsLeader ? "LEADER" : "FOLLOWER")
-                </span>
-            }
-
-            @if (_alertInsights is not null)
-            {
-                <button type="button"
-                        class="hpm-btn hpm-btn--alerts @(_alertInsights.DroppedCount > 0 ? "hpm-btn--alerts-dropped" : null)"
-                        title="@(_alertInsights.DroppedCount > 0
-                            ? $"Recent alerts. {_alertInsights.DroppedCount} were dropped because the queue was full -- nobody was told about those."
-                            : "Alerts raised recently, and whether they reached their sinks")"
-                        aria-pressed="@(_view == BoardView.Alerts ? "true" : "false")"
-                        @onclick="@(() => ShowViewAsync(BoardView.Alerts))">
-                    ALERTS@(_alertInsights.DroppedCount > 0 ? $" ({_alertInsights.DroppedCount} DROPPED)" : null)
-                </button>
-            }
-
-            <div class="hpm-actions">
-                @if (Options.AllowMutations)
-                {
-                    <button type="button" class="hpm-btn" title="Run every checker once, right now, without waiting for its interval" @onclick="TriggerAllAsync">RUN ALL</button>
-                    <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--start" title="Resume every paused checker" aria-label="Start all checkers" @onclick="StartAllAsync">▶</button>
-                    <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--stop" title="Pause every checker -- they stop running until started again" aria-label="Pause all checkers" @onclick="StopAllAsync">❚❚</button>
-                }
-                @if (Options.EnableDarkModeToggle)
-                {
-                    <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--theme"
-                            title="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")"
-                            @onclick="ToggleThemeAsync">@(_isDarkMode ? "☀" : "☾")</button>
-                }
-                <button type="button" class="hpm-btn hpm-btn--icon @(_showAbout ? "hpm-btn--on" : "")"
-                        title="What the colours and controls mean" aria-label="Legend and about"
-                        aria-expanded="@(_showAbout ? "true" : "false")"
-                        @onclick="ToggleAboutAsync">?</button>
-            </div>
-        </div>
-
-        <div class="hpm-trace-wrap">
-            <div class="hpm-trace">
-                @*
-                    One beat, tiled across the width and scrolled by exactly one tile.
-
-                    Deliberately no viewBox: with one, the tile is 220 user units that only measure
-                    220 CSS pixels at one particular window width, so the scroll -- which moves a
-                    fixed 220px -- drifts out of step with the pattern and visibly jumps once a
-                    cycle. Without one, a user unit is a pixel at every width, and the loop is
-                    seamless. It also stops the trace being squashed horizontally on a narrow
-                    window, which is what made the line look jagged.
-
-                    The curves are the P and T waves, which are round in a real trace; only the QRS
-                    spike in the middle is drawn with corners, because that part genuinely is sharp.
-                *@
-                <svg aria-hidden="true" focusable="false">
-                    <defs>
-                        <pattern id="@_traceId" x="0" y="0" width="220" height="64" patternUnits="userSpaceOnUse">
-                            <path d="M0,40 L46,40
-                                     C52,40 52,33.5 57,33.5 C62,33.5 62,40 68,40
-                                     L74,40 L78,35 L83,13 L89,55 L93,37 L97,40
-                                     L112,40
-                                     C124,40 126,29.5 133,29.5 C140,29.5 141,40 152,40
-                                     L220,40"
-                                  fill="none" stroke="@TraceColor" stroke-width="1.8"
-                                  stroke-linejoin="round" stroke-linecap="round" />
-                        </pattern>
-                    </defs>
-                    <rect x="0" y="0" width="100%" height="64" fill="url(#@_traceId)" />
-                </svg>
-                <div class="hpm-trace-label"
-                     title="@(CronCheckerCount > 0 ? "Cron checkers are counted separately: a schedule like \"weekdays at 06:00\" has no rate per minute." : null)">
-                    AGGREGATE PULSE · @ChecksPerMinute CHECKS/MIN@(CronCheckerCount > 0 ? $" · {CronCheckerCount} CRON" : null)
-                </div>
-            </div>
-        </div>
-    </header>
     @*
         The event log at full size. The sidebar copy is a glance; this is the one to read when
         something has gone wrong and the interesting line has already scrolled away.
@@ -230,7 +109,7 @@
                         <li><b>Rate</b> is how many times a minute the check runs.</li>
                         <li><b>Uptime</b> is the share of remembered runs that were healthy.</li>
                         <li><b>Fails</b> counts failures in a row against the threshold.</li>
-                        <li><b>Tags</b> group checkers; filter by one from the header.</li>
+                        <li><b>Tags</b> group checkers; filter by one in the list.</li>
                         <li><b>Pin</b> keeps a checker on top — for everyone, not just you.</li>
                         <li>All times are <b>UTC</b>.</li>
                     </ul>
@@ -265,290 +144,317 @@
             var state = item.Value;
             var isSelected = name == _selected;
             var status = StatusOf(state);
-            var history = HistoryOf(name);
+            var history = state.History;
+            var stripCount = Math.Min(StripLength, history.Count);
+            var strip = history.Skip(history.Count - stripCount);
         }
-        <div class="hpm-row @StatusClass(status) @(isSelected ? "hpm-row--selected" : "")"
-             @onclick="@(() => SelectAsync(name))">
+        <div @key="name" class="hpm-row @StatusClass(status) @(isSelected ? "hpm-row--selected" : "")"
+             @onclick="@(() => InspectAsync(name))">
 
-                        <span class="hpm-led @(state.IsActive ? "" : "hpm-led--steady") @(status == Status.Critical ? "hpm-led--urgent" : "")"
-                              aria-hidden="true"></span>
-
-                        <button type="button" class="hpm-row-name hpm-row-select"
-                                aria-label="View @DisplayNameOf(name) details, status @StatusWord(state)"
-                                aria-pressed="@(isSelected ? "true" : "false")"
-                                @onclick="@(() => SelectAsync(name))" @onclick:stopPropagation="true">
-                            <span class="hpm-row-title">
-                                @if (state.IsPinned)
-                                {
-                                    <span class="hpm-pin-mark" title="Pinned to the top" aria-label="Pinned">@HealthieIcons.Pin</span>
-                                }
-                                @DisplayNameOf(name)
-                            </span>
-                            <span class="hpm-row-sub">
-                                @StatusWord(state) · @ShortTypeName(name)
-                                @if (!string.IsNullOrWhiteSpace(state.Group))
-                                {
-                                    <span class="hpm-chip hpm-chip--group" title="In the @state.Group group">@state.Group</span>
-                                }
-                                @foreach (var tag in state.Tags)
-                                {
-                                    <span class="hpm-chip" title="Tagged @tag">@tag</span>
-                                }
-                            </span>
-                        </button>
-
-                        <div class="hpm-rate-cell">
-                            <span class="hpm-sr-only">Rate: </span>
-                            <span class="hpm-rate @(state.IsActive ? "" : "hpm-rate--paused") @(state.EffectiveSchedule.IsCron ? "hpm-rate--cron" : "")"
-                                  title="@(state.EffectiveSchedule.IsCron ? $"Runs on the cron expression {state.EffectiveSchedule.CronExpression}, evaluated in UTC" : null)">@RateLabel(state)</span>
-                            <span class="hpm-rate-unit">@RateUnit(state)</span>
-                        </div>
-
-                        @if (history.Count == 0)
-                        {
-                            <span class="hpm-blips-empty"><span class="hpm-sr-only">Pulse: </span>no runs yet</span>
-                        }
-                        else
-                        {
-                            <div class="hpm-blips" title="The last @history.Count runs, oldest on the left. Green healthy, amber suspicious, red failing.">
-                                <span class="hpm-sr-only">Pulse: @history.Count recent @(history.Count == 1 ? "run" : "runs"), oldest first: @string.Join(", ", history.Select(entry => entry.Health)).</span>
-                                @foreach (var entry in history)
-                                {
-                                    <span class="hpm-blip @BlipClass(entry.Health) @StatusClass(StatusOf(entry.Health))"
-                                          title="@entry.Health at @entry.ExecutedAt.ToString("HH:mm:ss") UTC" aria-hidden="true"></span>
-                                }
-                            </div>
-                        }
-
-                        <span class="hpm-time"><span class="hpm-sr-only">Last run: </span>@Relative(state.LastExecutionDateTime)</span>
-
-                        @if (Options.AllowMutations)
-                        {
-                            <div class="hpm-row-actions">
-                                <button type="button" class="hpm-icon-btn @(state.IsPinned ? "hpm-icon-btn--on" : "")"
-                                        title="@(state.IsPinned ? "Unpin -- stop keeping this at the top" : "Pin to the top of the list, for everyone")"
-                                        aria-label="@(state.IsPinned ? "Unpin" : "Pin") @DisplayNameOf(name)"
-                                        aria-pressed="@(state.IsPinned ? "true" : "false")"
-                                        @onclick="@(() => TogglePinAsync(name, state.IsPinned))" @onclick:stopPropagation="true">
-                                    @HealthieIcons.Pin
-                                </button>
-                                <button type="button" class="hpm-icon-btn hpm-icon-btn--run" title="Run this check once, right now"
-                                        aria-label="Run @DisplayNameOf(name) now"
-                                        @onclick="@(() => TriggerCheckerAsync(name))" @onclick:stopPropagation="true">
-                                    @HealthieIcons.Zap
-                                </button>
-                                <button type="button" class="hpm-icon-btn"
-                                        title="@(state.IsActive ? "Pause -- this check stops running on its interval" : "Start running this check on its interval")"
-                                        aria-label="@(state.IsActive ? "Pause" : "Start") @DisplayNameOf(name)"
-                                        @onclick="@(() => ToggleCheckerAsync(name, state.IsActive))" @onclick:stopPropagation="true">
-                                    @(state.IsActive ? HealthieIcons.Pause : HealthieIcons.Play)
-                                </button>
-                            </div>
-                        }
-                    </div>
-    </text>;
-    }
-
-    <div class="hpm-body @(_navOpen ? "" : "hpm-body--nav-collapsed")">
-
-        @*
-            Reads and filters only, so it shows in read-only mode: every entry either scrolls to a
-            section or opens a panel. Rendered before the list in the DOM as well as to its left, so
-            tab order matches reading order.
-        *@
-        <nav class="hpm-nav" aria-label="Dashboard sections">
-            <button type="button" class="hpm-nav-toggle"
-                    title="@(_navOpen ? "Collapse the menu" : "Expand the menu")"
-                    aria-expanded="@(_navOpen ? "true" : "false")"
-                    aria-controls="hpm-nav-body"
-                    @onclick="ToggleNav">
-                <span class="hpm-nav-burger" aria-hidden="true">@HealthieIcons.Menu</span>
-                <span class="hpm-nav-label">MENU</span>
-            </button>
-
-            <div class="hpm-nav-body" id="hpm-nav-body">
-                <button type="button"
-                        class="hpm-nav-item @(_navSection is null ? "hpm-nav-item--current" : "")"
-                        aria-current="@(_navSection is null ? "true" : null)"
-                        title="Every checker, ungrouped filtering cleared"
-                        @onclick="ShowEverythingAsync">
-                    <span class="hpm-nav-dot hpm-nav-dot--all" aria-hidden="true"></span>
-                    <span class="hpm-nav-text">OVERVIEW</span>
-                    <span class="hpm-nav-count">@_states.Count</span>
-                </button>
-
-                @if (NavGroups().Any())
-                {
-                    <div class="hpm-nav-heading">GROUPS</div>
-
-                    @foreach (var group in NavGroups())
+            <button type="button" class="hpm-row-name hpm-row-select"
+                    aria-label="View @DisplayNameOf(name) details, status @StatusWord(state)"
+                    aria-pressed="@(isSelected ? "true" : "false")"
+                    @onclick="@(() => InspectAsync(name))" @onclick:stopPropagation="true">
+                <span class="hpm-row-title">
+                    @if (state.IsPinned)
                     {
-                        <button type="button"
-                                class="hpm-nav-item @(string.Equals(_navSection, group.Name, StringComparison.OrdinalIgnoreCase) ? "hpm-nav-item--current" : "")"
-                                aria-current="@(string.Equals(_navSection, group.Name, StringComparison.OrdinalIgnoreCase) ? "true" : null)"
-                                title="Show only the @group.Rows.Count checker(s) in @group.Name"
-                                @onclick="@(() => ShowGroupAsync(group.Name))">
-                            <span class="hpm-nav-dot @StatusClass(group.Worst)" aria-hidden="true"></span>
-                            <span class="hpm-nav-text">@group.Name</span>
-                            <span class="hpm-nav-count">@group.Rows.Count</span>
-                        </button>
+                        <span class="hpm-pin-mark" title="Pinned to the top" aria-label="Pinned">@HealthieIcons.Pin</span>
                     }
-                }
-
-                <div class="hpm-nav-heading">VIEWS</div>
-
-                @if (_alertInsights is not null)
-                {
-                    <button type="button" class="hpm-nav-item @(_view == BoardView.Alerts ? "hpm-nav-item--current" : "")"
-                            aria-current="@(_view == BoardView.Alerts ? "true" : null)"
-                            title="Alerts raised recently, and whether they reached their sinks"
-                            @onclick="@(() => ShowViewAsync(BoardView.Alerts))">
-                        <span class="hpm-nav-dot hpm-nav-dot--alert" aria-hidden="true"></span>
-                        <span class="hpm-nav-text">ALERTS</span>
-                        @if (_alertInsights.DroppedCount > 0)
-                        {
-                            <span class="hpm-nav-count hpm-nav-count--warn"
-                                  title="@_alertInsights.DroppedCount dropped because the queue was full">@_alertInsights.DroppedCount</span>
-                        }
-                    </button>
-                }
-
-                @if (_metricsInsights is not null)
-                {
-                    <button type="button" class="hpm-nav-item @(_view == BoardView.Metrics ? "hpm-nav-item--current" : "")"
-                            aria-current="@(_view == BoardView.Metrics ? "true" : null)"
-                            title="What the library's own instruments have counted since this process started"
-                            @onclick="@(() => ShowViewAsync(BoardView.Metrics))">
-                        <span class="hpm-nav-dot hpm-nav-dot--metrics" aria-hidden="true"></span>
-                        <span class="hpm-nav-text">METRICS</span>
-                    </button>
-                }
-
-                <button type="button" class="hpm-nav-item @(_showLog ? "hpm-nav-item--current" : "")"
-                        aria-expanded="@(_showLog ? "true" : "false")"
-                        title="Every state change this dashboard has watched happen"
-                        @onclick="ToggleLogAsync">
-                    <span class="hpm-nav-dot hpm-nav-dot--log" aria-hidden="true"></span>
-                    <span class="hpm-nav-text">EVENT LOG</span>
-                    <span class="hpm-nav-count">@_events.Count</span>
-                </button>
-
-                <button type="button" class="hpm-nav-item @(_showAbout ? "hpm-nav-item--current" : "")"
-                        aria-expanded="@(_showAbout ? "true" : "false")"
-                        title="What the colours and controls mean"
-                        @onclick="ToggleAboutAsync">
-                    <span class="hpm-nav-dot hpm-nav-dot--about" aria-hidden="true"></span>
-                    <span class="hpm-nav-text">ABOUT</span>
-                </button>
-            </div>
-        </nav>
-
-        @if (_view == BoardView.Alerts && _alertInsights is not null)
-        {
-            <section class="hpm-view" aria-label="Alert history">
-                <div class="hpm-view-head">
-                    <div>
-                        <h2 class="hpm-view-title">ALERTS</h2>
-                        <p class="hpm-view-sub">
-                            @if (_alerts is { } stored)
-                            {
-                                <text>@stored.Total kept of the last @stored.Capacity · stored in <code>@stored.StoredIn</code></text>
-                            }
-                        </p>
-                    </div>
-
-                    <div class="hpm-spacer"></div>
-
-                    @if (_alertInsights.DroppedCount > 0)
+                    @DisplayNameOf(name)
+                </span>
+                <span class="hpm-row-sub">
+                    @if (string.IsNullOrWhiteSpace(state.Group))
                     {
-                        <span class="hpm-pill hpm-pill--crit"
-                              title="The queue filled up and these were discarded rather than delivered late -- nobody was told about them">
-                            @_alertInsights.DroppedCount DROPPED
-                        </span>
-                    }
-
-                    <button type="button" class="hpm-btn hpm-btn--sm @(_undeliveredOnly ? "hpm-btn--on" : "")"
-                            aria-pressed="@(_undeliveredOnly ? "true" : "false")"
-                            title="Show only the alerts a sink refused or timed out on"
-                            @onclick="ToggleUndeliveredOnlyAsync">UNDELIVERED</button>
-                </div>
-
-                @*
-                    Where alerts go, before the alerts themselves: an empty list means nothing has
-                    fired, and that reads completely differently depending on whether anything is
-                    configured to deliver.
-                *@
-                <div class="hpm-sinks">
-                    @if (_alertInsights.Sinks.Count == 0)
-                    {
-                        <div class="hpm-sink hpm-sink--none">
-                            <span class="hpm-sink-dot" aria-hidden="true"></span>
-                            <div class="hpm-sink-body">
-                                <div class="hpm-sink-name">NO SINK CONFIGURED</div>
-                                <div class="hpm-sink-note">
-                                    Alerts are recorded here and sent nowhere. Add one with
-                                    <code>AddHealthieSlackAlerts</code>, <code>AddHealthieWebhookAlerts</code>,
-                                    <code>AddHealthieMicrosoftTeamsAlerts</code> or
-                                    <code>AddHealthiePagerDutyAlerts</code>.
-                                </div>
-                            </div>
-                        </div>
+                        @ShortTypeName(name)
                     }
                     else
                     {
-                        @foreach (var sink in _alertInsights.Sinks)
-                        {
-                            <div class="hpm-sink @(sink.IsHealthy ? "hpm-sink--ok" : "hpm-sink--failing")">
-                                <span class="hpm-sink-dot" aria-hidden="true"></span>
-                                <div class="hpm-sink-body">
-                                    <div class="hpm-sink-name">@sink.Name</div>
-                                    <div class="hpm-sink-note">
-                                        @sink.Delivered delivered · @sink.Failed failed
-                                        @if (sink.LastError is { } error)
-                                        {
-                                            <span class="hpm-sink-error" title="@error">— @error</span>
-                                        }
-                                    </div>
-                                </div>
-                            </div>
-                        }
+                        <span class="hpm-chip hpm-chip--group" title="In the @state.Group group">@state.Group</span>
+                    }
+                    @foreach (var tag in state.Tags)
+                    {
+                        <span class="hpm-chip" title="Tagged @tag">@tag</span>
+                    }
+                </span>
+            </button>
+
+            <span class="hpm-check-state">@StateLabel(state)</span>
+            <div class="hpm-rate-cell">
+                <span class="hpm-sr-only">Rate: </span>
+                <span class="hpm-rate @(state.IsActive ? "" : "hpm-rate--paused") @(state.EffectiveSchedule.IsCron ? "hpm-rate--cron" : "")"
+                      title="@(state.EffectiveSchedule.IsCron ? $"Runs on the cron expression {state.EffectiveSchedule.CronExpression}, evaluated in UTC" : null)">@RateLabel(state)</span>
+                <span class="hpm-rate-unit">@RateUnit(state)</span>
+            </div>
+
+            @if (history.Count == 0)
+            {
+                <span class="hpm-blips-empty"><span class="hpm-sr-only">Pulse: </span>no runs yet</span>
+            }
+            else
+            {
+                <div class="hpm-blips" title="The last @stripCount runs, oldest on the left. Green healthy, amber suspicious, red failing.">
+                    <span class="hpm-sr-only">Pulse: @stripCount recent @(stripCount == 1 ? "run" : "runs"), oldest first: @string.Join(", ", strip.Select(entry => entry.Health)).</span>
+                    @foreach (var entry in strip)
+                    {
+                        <span class="hpm-blip @BlipClass(entry.Health) @StatusClass(StatusOf(entry.Health))"
+                              title="@entry.Health at @entry.ExecutedAt.ToString("HH:mm:ss") UTC" aria-hidden="true"></span>
                     }
                 </div>
+            }
 
-                @if (VisibleAlerts.Count == 0)
+            <span class="hpm-time"><span class="hpm-sr-only">Last run: </span>@Relative(state.LastExecutionDateTime)</span>
+
+            @if (Options.AllowMutations)
+            {
+                <div class="hpm-row-actions">
+                    <button type="button" class="hpm-icon-btn @(state.IsPinned ? "hpm-icon-btn--on" : "")"
+                            title="@(state.IsPinned ? "Unpin -- stop keeping this at the top" : "Pin to the top of the list, for everyone")"
+                            aria-label="@(state.IsPinned ? "Unpin" : "Pin") @DisplayNameOf(name)"
+                            aria-pressed="@(state.IsPinned ? "true" : "false")"
+                            @onclick="@(() => TogglePinAsync(name, state.IsPinned))" @onclick:stopPropagation="true">
+                        @HealthieIcons.Pin
+                    </button>
+                    <button type="button" class="hpm-icon-btn hpm-icon-btn--run" title="Run this check once, right now"
+                            aria-label="Run @DisplayNameOf(name) now"
+                            @onclick="@(() => TriggerCheckerAsync(name))" @onclick:stopPropagation="true">
+                        @HealthieIcons.Zap
+                    </button>
+                    <button type="button" class="hpm-icon-btn"
+                            title="@(state.IsActive ? "Pause -- this check stops running on its interval" : "Start running this check on its interval")"
+                            aria-label="@(state.IsActive ? "Pause" : "Start") @DisplayNameOf(name)"
+                            @onclick="@(() => ToggleCheckerAsync(name, state.IsActive))" @onclick:stopPropagation="true">
+                        @(state.IsActive ? HealthieIcons.Pause : HealthieIcons.Play)
+                    </button>
+                </div>
+            }
+        </div>
+    </text>;
+    }
+
+    @if (_drawerOpen)
+    {
+        <div class="hpm-backdrop" aria-hidden="true" @onclick="CloseDrawerAsync"></div>
+    }
+    <div class="hpm-nav" inert="@(!_interactive)" id="@_railId" role="@(_drawerOpen ? "dialog" : null)"
+         aria-modal="@(_drawerOpen ? "true" : null)" aria-label="@(_drawerOpen ? "Dashboard menu" : null)"
+         @ref="_drawer" @onkeydown="OnDrawerKeyDown">
+        <div class="hpm-brand">
+            <span class="hpm-mark" aria-hidden="true">@HealthieIcons.Pulse</span>
+            <span class="hpm-wordmark">@WordMark</span>
+            @if (_drawerOpen)
+            {
+                <button type="button" class="hpm-nav-toggle" aria-label="Close menu" @onclick="CloseDrawerAsync">@HealthieIcons.X</button>
+            }
+            else
+            {
+                <button type="button" class="hpm-nav-toggle" aria-label="@(_navOpen ? "Collapse menu" : "Expand menu")"
+                        title="@(_navOpen ? "Collapse menu" : "Expand menu")"
+                        aria-expanded="@(_navOpen ? "true" : "false")" aria-controls="@(_railId + "-items")"
+                        @onclick="ToggleNav">@HealthieIcons.Menu</button>
+            }
+        </div>
+        <nav aria-label="Dashboard sections" id="@(_railId + "-items")">
+            <div class="hpm-nav-heading">Workspace</div>
+            <div class="hpm-workspace">@Options.DashboardTitle</div>
+            @foreach (var destination in Pages)
+            {
+                var current = _view == destination.View;
+                <button type="button" class="hpm-nav-item @(current ? "hpm-nav-item--current" : "")"
+                        aria-current="@(current ? "page" : null)" aria-label="@destination.Title" title="@destination.Title"
+                        @onclick="@(() => ShowViewAsync(destination.View))">
+                    @destination.Icon
+                    <span class="hpm-nav-text">@destination.Title</span>
+                    @if (destination.View == BoardView.Alerts && _alertInsights is { DroppedCount: > 0 } alerts)
+                    {
+                        <span class="hpm-nav-count hpm-nav-count--warn" title="Dropped alerts">@alerts.DroppedCount dropped</span>
+                    }
+                </button>
+            }
+            @if (_metricsInsights is not null)
+            {
+                <button type="button" class="hpm-nav-item @(_view == BoardView.Metrics ? "hpm-nav-item--current" : "")"
+                        aria-current="@(_view == BoardView.Metrics ? "page" : null)" aria-label="Metrics" title="Metrics"
+                        @onclick="@(() => ShowViewAsync(BoardView.Metrics))">
+                    @HealthieIcons.Pulse <span class="hpm-nav-text">Metrics</span>
+                </button>
+            }
+            <button type="button" class="hpm-nav-item" aria-label="Event log" title="Event log" @onclick="ShowLogFromMenuAsync">
+                @HealthieIcons.Rows <span class="hpm-nav-text">Event log</span>
+                <span class="hpm-nav-count">@_events.Count</span>
+            </button>
+            @if (_groups.Count > 0)
+            {
+                <div class="hpm-nav-heading">Groups</div>
+                @foreach (var group in _groups)
                 {
-                    <div class="hpm-view-empty">
-                        @(_undeliveredOnly
-                            ? "Every alert on this page reached its sinks."
-                            : "Nothing has alerted yet. Alerts appear here as checkers change health.")
-                    </div>
+                    var active = IsInventory && string.Equals(_navSection, group.Name, StringComparison.OrdinalIgnoreCase);
+                    <button type="button" class="hpm-nav-item hpm-nav-group @(active ? "hpm-nav-item--current" : "")"
+                            aria-current="@(active ? "true" : null)" title="Filter by @group.Name"
+                            @onclick="@(() => ShowGroupAsync(group.Name))">
+                        <span class="hpm-nav-dot @StatusClass(group.Worst)" aria-hidden="true"></span>
+                        <span class="hpm-nav-text">@group.Name</span>
+                        <span class="hpm-nav-count">@group.Rows.Count</span>
+                    </button>
+                }
+            }
+        </nav>
+        <div class="hpm-nav-foot">Evidence Ledger<br />UTC · @(Options.AllowMutations ? "Operator" : "Read-only")</div>
+    </div>
+
+    <div class="hpm-work" inert="@(!_interactive)">
+        <header class="hpm-header">
+            <button type="button" class="hpm-mobile-menu hpm-btn" aria-label="Open menu" aria-haspopup="dialog"
+                    aria-controls="@_railId" aria-expanded="@(_drawerOpen ? "true" : "false")"
+                    @ref="_drawerOpener" @onclick="OpenDrawer">@HealthieIcons.Menu</button>
+            <div class="hpm-breadcrumb">Operations <span>/</span> <strong>@PageTitleText</strong></div>
+            <div class="hpm-spacer"></div>
+            <AggregatePulse Tone="@StatusClass(_overall)" Label="@OverallLabel" Rate="@PulseRate" />
+            <span class="hpm-clock" title="All times are UTC">
+                @_now.ToString("HH:mm:ss") UTC
+            </span>
+            @if (_leadershipInsights is not null)
+            {
+                <span class="hpm-replica @(IsLeader ? "hpm-replica--leader" : "hpm-replica--follower")"
+                      role="status"
+                      title="@(IsLeader
+                          ? $"This replica ({_leadershipInsights.ReplicaId}) holds the lease, so it is the one running the checks."
+                          : $"This replica ({_leadershipInsights.ReplicaId}) is a follower. Another replica runs the checks; the states below are shared.")">
+                    @(IsLeader ? "LEADER" : "FOLLOWER")
+                </span>
+            }
+
+            @if (Options.EnableDarkModeToggle)
+            {
+                <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--theme"
+                        aria-label="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")"
+                        title="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")"
+                        @onclick="ToggleThemeAsync">@(_isDarkMode ? HealthieIcons.Sun : HealthieIcons.Moon)</button>
+            }
+            <button type="button" class="hpm-btn hpm-btn--icon @(_showAbout ? "hpm-btn--on" : "")"
+                    title="What the colours and controls mean" aria-label="Legend and about"
+                    aria-expanded="@(_showAbout ? "true" : "false")"
+                    @onclick="ToggleAboutAsync">?</button>
+        </header>
+
+        <div class="hpm-heading">
+            <div>
+                <h1 tabindex="-1" @ref="_pageTitle">@PageTitleText</h1>
+                <p>@PageNote</p>
+            </div>
+            <div class="hpm-actions">
+                @if (IsInventory)
+                {
+                    @if (Options.AllowMutations)
+                    {
+                        <button type="button" class="hpm-btn" title="Run every checker once, right now, without waiting for its interval" @onclick="TriggerAllAsync">RUN ALL</button>
+                        <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--start" title="Resume every paused checker" aria-label="Start all checkers" @onclick="StartAllAsync">@HealthieIcons.Play</button>
+                        <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--stop" title="Pause every checker -- they stop running until started again" aria-label="Pause all checkers" @onclick="StopAllAsync">@HealthieIcons.Pause</button>
+                    }
+                    <button type="button" class="hpm-link" @onclick="@(() => ShowViewAsync(_view == BoardView.Overview ? BoardView.Checkers : BoardView.History))">
+                        @(_view == BoardView.Overview ? "Open checks" : "Run history") →
+                    </button>
                 }
                 else
                 {
-                    <ul class="hpm-alert-list">
-                        @foreach (var alert in VisibleAlerts)
-                        {
-                            <li class="hpm-alert @HealthClass(alert.CurrentHealth) @(alert.Delivered ? null : "hpm-alert--undelivered")">
-                                <div class="hpm-alert-main">
-                                    <span class="hpm-alert-name">@alert.DisplayName</span>
-                                    <span class="hpm-alert-move">
-                                        <span class="hpm-hchip @HealthClass(alert.PreviousHealth)">@(alert.PreviousHealth?.ToString().ToUpperInvariant() ?? "NEW")</span>
-                                        <span class="hpm-alert-arrow" aria-hidden="true">→</span>
-                                        <span class="hpm-hchip @HealthClass(alert.CurrentHealth)">@alert.CurrentHealth.ToString().ToUpperInvariant()</span>
-                                    </span>
-                                    <div class="hpm-spacer"></div>
-                                    @if (!alert.Delivered)
-                                    {
-                                        <span class="hpm-pill hpm-pill--crit"
-                                              title="At least one sink refused or timed out. The alert was raised but did not reach everyone.">NOT DELIVERED</span>
-                                    }
-                                    <span class="hpm-alert-when" title="@alert.OccurredAt.ToString("u")">@Relative(alert.OccurredAt)</span>
-                                </div>
-                                <div class="hpm-alert-msg">@alert.Message</div>
-                            </li>
-                        }
-                    </ul>
+                    <button type="button" class="hpm-link" @onclick="@(() => ShowViewAsync(BoardView.Checkers))">Back to checks</button>
+                }
+            </div>
+        </div>
 
+        @if (_view == BoardView.Overview && !_isLoading && _loadError is null)
+        {
+            <div class="hpm-summary" role="group" aria-label="All checks, unfiltered">
+                <span><b>@_states.Count</b> Total checks</span>
+                <span class="hpm-ok"><b>@_healthy</b> Healthy</span>
+                <span class="hpm-warn"><b>@_suspicious</b> Suspicious</span>
+                <span class="hpm-crit"><b>@_unhealthy</b> Unhealthy</span>
+                @if (_inactive > 0)
+                {
+                    <span class="hpm-paused"><b>@_inactive</b> Paused or pending</span>
+                }
+                @if (_events.Count > 0)
+                {
+                    <div class="hpm-changes">
+                        <div class="hpm-eyebrow">Recent events · oldest first</div>
+                        <div class="hpm-blips">
+                            @foreach (var entry in _events.Take(24).Reverse())
+                            {
+                                <span class="hpm-blip @StatusClass(entry.Status)" title="@entry.At.ToString("u") · @entry.Text"></span>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        @if (_view == BoardView.Alerts && _alerts is { } pageData)
+        {
+            <div class="hpm-summary" role="group" aria-label="Delivery on this page">
+                <span class="hpm-ok"><b>@pageData.Alerts.Count(a => a.Delivered)</b> Delivered</span>
+                <span class="hpm-crit"><b>@pageData.Alerts.Count(a => !a.Delivered)</b> Not fully delivered</span>
+                <span>This page · UTC</span>
+            </div>
+        }
+
+        <div class="hpm-body">
+
+            @if (_view == BoardView.Alerts && _alertInsights is not null)
+            {
+                var currentAlert = CurrentAlert;
+                <section class="hpm-view" aria-label="Alert history">
+                    <div class="hpm-view-head">
+                        <div>
+                            <h2 class="hpm-view-title">Delivery history</h2>
+                            <p class="hpm-view-sub">
+                                @if (_alerts is { } stored)
+                                {
+                                    <text>@stored.Total kept of the last @stored.Capacity · stored in <code>@stored.StoredIn</code></text>
+                                }
+                            </p>
+                        </div>
+
+                        <div class="hpm-spacer"></div>
+
+                        @if (_alertInsights.DroppedCount > 0)
+                        {
+                            <span class="hpm-pill hpm-pill--crit"
+                                  title="The queue filled up and these were discarded rather than delivered late -- nobody was told about them">
+                                @_alertInsights.DroppedCount DROPPED
+                            </span>
+                        }
+
+                        <button type="button" class="hpm-btn hpm-btn--sm @(_undeliveredOnly ? "hpm-btn--on" : "")"
+                                aria-pressed="@(_undeliveredOnly ? "true" : "false")"
+                                title="Show alerts without confirmed delivery to all sinks on this page"
+                                @onclick="ToggleUndeliveredOnlyAsync">UNDELIVERED</button>
+                        <button type="button" class="hpm-btn" @onclick="LoadAlertsAsync">Refresh</button>
+                    </div>
+                    @if (_alertsError)
+                    {
+                        <p role="alert">Could not load delivery history. Refresh to try again.</p>
+                    }
+                    else if (_alerts is null)
+                    {
+                        <p role="status">Loading delivery history…</p>
+                    }
+                    else if (VisibleAlerts.Count == 0)
+                    {
+                        <p class="hpm-view-empty">@(_undeliveredOnly ? "No undelivered alerts on this page." : "No alerts recorded yet.")</p>
+                    }
+                    else
+                    {
+                        <div class="hpm-ledger-list">
+                            @foreach (var item in VisibleAlerts)
+                            {
+                                <button type="button" class="hpm-record"
+                                        aria-pressed="@(item == currentAlert ? "true" : "false")"
+                                        @onclick="@(() => InspectAlert(item))">
+                                    <span class="hpm-when" title="@item.OccurredAt.ToString("u")">@item.OccurredAt.ToString("HH:mm:ss")</span>
+                                    <span><strong>@item.DisplayName</strong> · @item.CurrentHealth</span>
+                                    <span class="@(item.Delivered ? "hpm-ok" : "hpm-crit")">@DeliveryLabel(item)</span>
+                                </button>
+                            }
+                        </div>
+                    }
                     @if (AlertPageCount > 1)
                     {
                         <div class="hpm-pager">
@@ -561,468 +467,657 @@
                                     @onclick="@(() => GoToAlertPageAsync(_alertPage + 1))">OLDER</button>
                         </div>
                     }
-                }
-
-                @*
-                    Only the settings a running dispatcher actually honours. Its queue capacity and
-                    history length are fixed when it is built, so they are shown as read-only facts
-                    above rather than offered as controls that would quietly do nothing.
-                *@
-                @if (_alertConfiguration is not null && Options.AllowMutations && _settingsDraft is { } draft)
-                {
-                    <div class="hpm-view-section">
-                        <h3 class="hpm-view-subtitle">SETTINGS</h3>
-                        <p class="hpm-view-note">
-                            Applies from the next alert. Held in memory, so a restart returns to whatever
-                            <code>AddHealthieAlerts</code> was given.
-                        </p>
-
-                        <div class="hpm-fields">
-                            <div class="hpm-field">
-                                <label for="hpm-sev" title="The least severe health that raises an alert">MINIMUM SEVERITY</label>
-                                <select id="hpm-sev" value="@draft.MinimumSeverity"
-                                        @onchange="@(e => _settingsDraft = draft with { MinimumSeverity = Enum.Parse<PulseCheckerHealth>(e.Value!.ToString()!) })">
-                                    @foreach (var health in new[] { PulseCheckerHealth.Suspicious, PulseCheckerHealth.Unhealthy })
-                                    {
-                                        <option value="@health" selected="@(health == draft.MinimumSeverity)">@health.ToString().ToUpperInvariant()</option>
-                                    }
-                                </select>
-                            </div>
-                            <div class="hpm-field">
-                                <label for="hpm-dedup" title="How long a checker stays quiet after alerting, so a flapping component cannot page somebody every second">DEDUPLICATION (SECONDS)</label>
-                                <input id="hpm-dedup" type="number" min="0" value="@((int)draft.DeduplicationWindow.TotalSeconds)"
-                                       @onchange="@(e => _settingsDraft = draft with { DeduplicationWindow = TimeSpan.FromSeconds(int.TryParse(e.Value?.ToString(), out var s) ? s : 0) })" />
-                            </div>
-                            <div class="hpm-field">
-                                <label for="hpm-timeout" title="How long a single sink gets before it is abandoned">DELIVERY TIMEOUT (SECONDS)</label>
-                                <input id="hpm-timeout" type="number" min="1" value="@((int)draft.DeliveryTimeout.TotalSeconds)"
-                                       @onchange="@(e => _settingsDraft = draft with { DeliveryTimeout = TimeSpan.FromSeconds(int.TryParse(e.Value?.ToString(), out var s) ? s : 1) })" />
-                            </div>
-                        </div>
-
-                        <label class="hpm-check">
-                            <input type="checkbox" checked="@draft.SendRecoveries"
-                                   @onchange="@(e => _settingsDraft = draft with { SendRecoveries = (bool)e.Value! })" />
-                            <span>Alert when a checker recovers, not only when it breaks</span>
-                        </label>
-
-                        @if (_settingsError is not null)
-                        {
-                            <div class="hpm-field-error" role="alert">@_settingsError</div>
-                        }
-
-                        <div class="hpm-view-actions">
-                            <button type="button" class="hpm-sel-btn hpm-sel-btn--primary" @onclick="ApplyAlertSettings">APPLY</button>
-                            <button type="button" class="hpm-sel-btn" disabled="@_testing" @onclick="SendTestAlertAsync">
-                                @(_testing ? "SENDING…" : "SEND TEST ALERT")
-                            </button>
-                        </div>
-
-                        @if (_testResult is { } results)
-                        {
-                            <div class="hpm-view-note">
-                                @if (results.Count == 0)
-                                {
-                                    <text>Nothing to deliver to, so the test alert was recorded and sent nowhere.</text>
-                                }
-                                else
-                                {
-                                    <text>@results.Count(r => r.IsHealthy) of @results.Count sink(s) took it.</text>
-                                }
-                            </div>
-                        }
-                    </div>
-                }
-            </section>
-        }
-        else if (_view == BoardView.Metrics && _metricsInsights is not null)
-        {
-            <section class="hpm-view" aria-label="Metrics">
-                <div class="hpm-view-head">
-                    <div>
-                        <h2 class="hpm-view-title">METRICS</h2>
-                        <p class="hpm-view-sub">
-                            @if (_metrics is { } snapshot)
-                            {
-                                <text>Since @snapshot.Since.ToString("u") · this process only</text>
-                            }
-                        </p>
-                    </div>
-                    <div class="hpm-spacer"></div>
-                    <button type="button" class="hpm-btn hpm-btn--sm" @onclick="LoadMetrics">REFRESH</button>
-                </div>
-
-                <p class="hpm-view-note">
-                    Read from the <code>Healthie.NET</code> meter in this process. It is a live count,
-                    not a time series: nothing here survives a restart, and an OpenTelemetry exporter
-                    on the same meter is the way to keep history.
-                </p>
-
-                @if (_metrics is { } m)
-                {
-                    <div class="hpm-metrics">
-                        <div class="hpm-metric">
-                            <div class="hpm-metric-label">CHECKS RUN</div>
-                            <div class="hpm-metric-value">@m.Checks</div>
-                        </div>
-                        <div class="hpm-metric">
-                            <div class="hpm-metric-label">HEALTHY</div>
-                            <div class="hpm-metric-value" style="color: var(--hpm-ok)">@(m.HealthyShare is { } share ? Percent(share) : "--")</div>
-                        </div>
-                        <div class="hpm-metric">
-                            <div class="hpm-metric-label" title="Checks whose result differed from the stored one. This is the one worth alerting on: the run counter climbs every tick, this moves only when something changed.">TRANSITIONS</div>
-                            <div class="hpm-metric-value">@m.Transitions</div>
-                        </div>
-                        <div class="hpm-metric @(m.HasOverlaps ? "hpm-metric--warn" : "")">
-                            <div class="hpm-metric-label" title="Triggers skipped because the previous check had not finished. A checker whose check outlasts its own interval looks healthy and is quietly running at a fraction of the rate it was asked to -- this is the only place it shows.">OVERLAPS</div>
-                            <div class="hpm-metric-value" style="color: @(m.HasOverlaps ? "var(--hpm-warn)" : "var(--hpm-text)")">@m.OverlappedTriggers</div>
-                        </div>
-                        <div class="hpm-metric">
-                            <div class="hpm-metric-label">MEAN CHECK</div>
-                            <div class="hpm-metric-value">@(m.MeanDuration is { } mean ? Milliseconds(mean) : "--")</div>
-                        </div>
-                        <div class="hpm-metric">
-                            <div class="hpm-metric-label">SLOWEST CHECK</div>
-                            <div class="hpm-metric-value">@(m.SlowestDuration is { } slowest ? Milliseconds(slowest) : "--")</div>
-                        </div>
-                    </div>
-
-                    <h3 class="hpm-view-subtitle">RESULTS BY HEALTH</h3>
-                    <div class="hpm-metrics">
-                        @foreach (var health in new[] { PulseCheckerHealth.Healthy, PulseCheckerHealth.Suspicious, PulseCheckerHealth.Unhealthy })
-                        {
-                            <div class="hpm-metric @HealthClass(health)">
-                                <div class="hpm-metric-label">@health.ToString().ToUpperInvariant()</div>
-                                <div class="hpm-metric-value" style="color: var(--hpm-status)">@m.ResultsByHealth.GetValueOrDefault(health)</div>
-                            </div>
-                        }
-                    </div>
-                }
-            </section>
-        }
-
-        <div class="hpm-list @(_view == BoardView.Checkers ? "" : "hpm-list--hidden") @(_asCards ? "hpm-list--cards" : "") @(Options.AllowMutations ? "" : "hpm-list--readonly")">
-
-            <div class="hpm-toolbar">
-                <button type="button" class="hpm-btn hpm-btn--sm @(_sectionByGroup ? "hpm-btn--on" : "")"
-                        title="@(_sectionByGroup ? "Show one flat list again" : "Collect the checkers into a section per group")"
-                        aria-pressed="@(_sectionByGroup ? "true" : "false")"
-                        @onclick="ToggleGrouping">GROUP</button>
-
-                <div class="hpm-spacer"></div>
-
-                <div class="hpm-viewswitch" role="group" aria-label="How to lay the checkers out">
-                    <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--sm @(_asCards ? "" : "hpm-btn--on")"
-                            title="Show the checkers as rows" aria-label="Table view"
-                            aria-pressed="@(_asCards ? "false" : "true")"
-                            @onclick="@(() => _asCards = false)">@HealthieIcons.Rows</button>
-                    <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--sm @(_asCards ? "hpm-btn--on" : "")"
-                            title="Show the checkers as cards" aria-label="Card view"
-                            aria-pressed="@(_asCards ? "true" : "false")"
-                            @onclick="@(() => _asCards = true)">@HealthieIcons.Cards</button>
-                </div>
-            </div>
-
-            @if (!_asCards)
-            {
-                <div class="hpm-list-head" aria-hidden="true">
-                    <span></span>
-                    <span>CHECKER</span>
-                    <span>RATE</span>
-                    <span>PULSE · LAST @HistoryWindow</span>
-                    <span class="hpm-right">LAST RUN</span>
-                    <span></span>
-                </div>
-            }
-
-            @if (_isLoading)
-            {
-                @for (var i = 0; i < 5; i++)
-                {
-                    <div class="hpm-skeleton"></div>
-                }
-            }
-            else if (_loadError is not null)
-            {
-                <div class="hpm-load-error" role="alert">
-                    <strong>CHECKER DATA UNAVAILABLE</strong>
-                    <span>@_loadError</span>
-                    <button type="button" class="hpm-btn hpm-btn--sm" @onclick="RetryLoadAsync">TRY AGAIN</button>
-                </div>
-            }
-            else if (_filtered.Count == 0)
-            {
-                <div class="hpm-empty">
-                    @if (_states.Count == 0)
+                </section>
+                <aside class="hpm-side" tabindex="-1" @ref="_detail">
+                    <button type="button" class="hpm-link hpm-return" @onclick="ReturnToList">↑ Back to list</button>
+                    @if (currentAlert is { } delivery)
                     {
-                        <span>No pulse checkers registered. Add a class deriving from <code>PulseChecker</code> to get started.</span>
-                    }
-                    else
-                    {
-                        <span>No checkers match the search@(_tagFilter is null ? "" : $" and the {_tagFilter} tag").</span>
-                    }
-                </div>
-            }
-            else if (_sectionByGroup)
-            {
-                foreach (var group in GroupedRows())
-                {
-                    var collapsed = _collapsedGroups.Contains(group.Name);
-
-                    <div class="hpm-group @StatusClass(group.Worst)">
-                        <button type="button" class="hpm-group-head"
-                                aria-expanded="@(collapsed ? "false" : "true")"
-                                title="@(collapsed ? "Show" : "Hide") the @group.Rows.Count checker(s) in @group.Name"
-                                @onclick="@(() => ToggleGroup(group.Name))">
-                            <span class="hpm-group-chevron @(collapsed ? "" : "hpm-group-chevron--open")" aria-hidden="true">
-                                @HealthieIcons.ChevronRight
-                            </span>
-                            <span class="hpm-group-name">@group.Name</span>
-                            <span class="hpm-group-count">@group.Rows.Count</span>
-
-                            <div class="hpm-spacer"></div>
-
-                            <span class="hpm-group-stats">
-                                <span class="hpm-gs hpm-gs--ok" title="@group.Healthy healthy">@group.Healthy</span>
-                                <span class="hpm-gs hpm-gs--warn" title="@group.Suspicious suspicious">@group.Suspicious</span>
-                                <span class="hpm-gs hpm-gs--crit" title="@group.Failing failing">@group.Failing</span>
-                            </span>
-                        </button>
-
-                        @if (!collapsed)
-                        {
-                            <div class="hpm-group-body @(_asCards ? "hpm-group-body--cards" : "")">
-                                @foreach (var item in group.Rows)
-                                {
-                                    @checkerRow(item)
-                                }
+                        <section class="hpm-view">
+                            <div class="hpm-eyebrow">Delivery details · @delivery.OccurredAt.ToString("u")</div>
+                            <h2>@delivery.DisplayName</h2>
+                            <div>@(delivery.PreviousHealth?.ToString() ?? "New") → @delivery.CurrentHealth</div>
+                            <div class="hpm-message @(delivery.Delivered ? "hpm-ok" : "hpm-crit")">
+                                <strong>@DeliveryLabel(delivery)</strong>
+                                <p>@delivery.Message</p>
                             </div>
-                        }
-                    </div>
-                }
-            }
-            else
-            {
-                foreach (var item in _filtered)
-                {
-                    @checkerRow(item)
-                }
-            }
-        </div>
-
-        <aside class="hpm-side">
-            @if (_selectedState is { } selected)
-            {
-                var selectedStatus = StatusOf(selected);
-
-                <section class="hpm-panel @StatusClass(selectedStatus)">
-                    <div class="hpm-panel-head">
-                        <div class="hpm-eyebrow">SELECTED CHECKER</div>
-                        <div class="hpm-sel-title">
-                            <span class="hpm-sel-name">@DisplayNameOf(_selected!)</span>
-                            <span class="hpm-tag">@StatusWord(selected)</span>
-                        </div>
-                        <div class="hpm-sel-fullname">@_selected</div>
-                    </div>
-
-                    <div class="hpm-panel-body">
-                        <div class="hpm-stats">
-                            <div class="hpm-stat">
-                                <div class="hpm-stat-label">UPTIME</div>
-                                <div class="hpm-stat-value" style="color: @UptimeColor(_selected!)">@Uptime(_selected!)</div>
-                            </div>
-                            @* Beside the run-based figure above, so the two are read against each other. *@
-                            @if (_uptime is { } uptime)
+                            @if (_states.ContainsKey(delivery.CheckerName))
                             {
-                                <div class="hpm-stat">
-                                    <div class="hpm-stat-label" title="Measured over real time from recorded segments, not from the runs still in history">24H</div>
-                                    <div class="hpm-stat-value">@Percent(uptime.Percentage)</div>
-                                </div>
-                                @if (uptime.LongestOutage is { } outage)
-                                {
-                                    <div class="hpm-stat">
-                                        <div class="hpm-stat-label" title="The longest unbroken unhealthy stretch in that window -- a hundred blips and one long outage give the same percentage">WORST</div>
-                                        <div class="hpm-stat-value" style="color: var(--hpm-crit)">@Duration(outage)</div>
-                                    </div>
-                                }
+                                <button type="button" class="hpm-link" @onclick="@(() => InspectAsync(delivery.CheckerName))">View current check →</button>
                             }
-                            <div class="hpm-stat">
-                                <div class="hpm-stat-label">FAILS</div>
-                                <div class="hpm-stat-value" style="color: @(selected.ConsecutiveFailureCount > 0 ? "var(--hpm-crit)" : "var(--hpm-text)")">
-                                    @FailuresLabel(selected)
-                                </div>
-                            </div>
-                            <div class="hpm-stat">
-                                <div class="hpm-stat-label">STATE</div>
-                                <div class="hpm-stat-value" style="color: @(selected.IsActive ? "var(--hpm-ok)" : "var(--hpm-faint)")">
-                                    @(selected.IsActive ? "LIVE" : "IDLE")
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="hpm-message">@(string.IsNullOrWhiteSpace(selected.LastResult?.Message) ? "No result recorded yet." : selected.LastResult!.Message)</div>
-
-                        @*
-                            Everything in here changes the checker rather than reporting it, so a
-                            read-only board stops at the message above. What it drops is still
-                            legible elsewhere: the interval is the rate on the row, the threshold is
-                            the denominator in FAILS, and the group and tags are chips on the row.
-                        *@
-                        @*
-                            Explaining is a read, but it spends money on the host's account and takes
-                            seconds, so it sits with the actions rather than with the readings.
-                        *@
-                        @if (_diagnosisInsights is not null && Options.AllowMutations)
-                        {
-                            <div class="hpm-explain">
-                                <button type="button" class="hpm-sel-btn hpm-sel-btn--explain"
-                                        disabled="@_diagnosing"
-                                        title="Ask the configured model to explain this checker's recent failures"
-                                        @onclick="@(() => ExplainAsync(_selected!))">
-                                    @(_diagnosing ? "THINKING..." : "EXPLAIN")
-                                </button>
-                                @if (_diagnosis is { } diagnosis)
-                                {
-                                    <p class="hpm-explain-text">@diagnosis</p>
-                                }
-                            </div>
-                        }
-
-                        @if (Options.AllowMutations)
-                        {
-                            <div class="hpm-sel-actions">
-                                <button type="button" class="hpm-sel-btn hpm-sel-btn--primary" @onclick="@(() => TriggerCheckerAsync(_selected!))">RUN NOW</button>
-                                <button type="button" class="hpm-sel-btn" @onclick="@(() => ToggleCheckerAsync(_selected!, selected.IsActive))">@(selected.IsActive ? "PAUSE" : "START")</button>
-                                <button type="button" class="hpm-sel-btn hpm-sel-btn--reset" @onclick="@(() => ResetCheckerAsync(_selected!))">RESET</button>
-                            </div>
-
-                            <div class="hpm-fields">
-                                @*
-                                    Disabled while a cron expression is in force rather than left
-                                    live: the schedule overrides the interval, so a picker that
-                                    still moved would store a value nothing reads.
-                                *@
-                                <div class="hpm-field">
-                                    <label for="hpm-interval" title="@(selected.EffectiveSchedule.IsCron ? "Not in use: this checker runs on the cron expression below. Clear it to go back to an interval." : "How often this check runs on its own")">INTERVAL</label>
-                                    <select id="hpm-interval" value="@selected.Interval"
-                                            disabled="@selected.EffectiveSchedule.IsCron"
-                                            @onchange="OnIntervalChanged">
-                                        @foreach (var interval in Intervals)
-                                        {
-                                            <option value="@interval" selected="@(interval == selected.Interval)">@Describe(interval)</option>
-                                        }
-                                    </select>
-                                </div>
-                                <div class="hpm-field">
-                                    <label for="hpm-threshold" title="How many failures in a row before this is called failing rather than suspicious. 0 means the first failure counts.">FAIL THRESHOLD</label>
-                                    <input id="hpm-threshold" type="number" min="0" value="@selected.UnhealthyThreshold" @onchange="OnThresholdChanged" />
-                                </div>
-                            </div>
-
-                            <div class="hpm-field hpm-field--cron">
-                                <label for="hpm-cron" title="A standard Unix cron expression -- five fields, or six with a leading seconds field. Evaluated in UTC. Leave it empty to run on the interval instead.">CRON SCHEDULE</label>
-                                <input id="hpm-cron" type="text" spellcheck="false"
-                                       placeholder="empty -- runs on the interval above"
-                                       aria-describedby="@(_scheduleError is null ? null : "hpm-cron-error")"
-                                       aria-invalid="@(_scheduleError is not null ? "true" : null)"
-                                       value="@_cronDraft"
-                                       @oninput="@(e => _cronDraft = e.Value?.ToString())"
-                                       @onkeydown="OnCronKeyDown" />
-                                @if (_scheduleError is not null)
-                                {
-                                    <div id="hpm-cron-error" class="hpm-field-error" role="alert">@_scheduleError</div>
-                                }
-                                else
-                                {
-                                    <div class="hpm-field-hint">Enter to apply, Escape to undo. e.g. <code>0 6 * * MON-FRI</code></div>
-                                }
-                            </div>
-
-                            <div class="hpm-tags-editor">
-                                <div class="hpm-stat-label" title="The one group this checker belongs to. Groups are sections in the list; a checker sits in one of them.">GROUP</div>
-                                @if (_isNamingGroup)
-                                {
-                                    <div class="hpm-tag-add">
-                                        <input type="text" placeholder="New group name" aria-label="New group name"
-                                               title="Name the group and press Enter. Escape to cancel."
-                                               value="@_groupDraft" @oninput="@(e => _groupDraft = e.Value?.ToString())"
-                                               @onkeydown="OnGroupDraftKeyDown" />
-                                        <button type="button" class="hpm-sel-btn" title="Move this checker into the new group"
-                                                @onclick="CommitNewGroupAsync">SET</button>
+                            <p class="hpm-view-note">Delivery is separate from check health. Channel totals below cover this process, not this one event.</p>
+                        </section>
+                    }
+                    <section class="hpm-view">
+                        <h2>Channels</h2>
+                        <div class="hpm-sinks">
+                            @if (_alertInsights.Sinks.Count == 0)
+                            {
+                                <div class="hpm-sink hpm-sink--none">
+                                    <span class="hpm-sink-dot" aria-hidden="true"></span>
+                                    <div class="hpm-sink-body">
+                                        <div class="hpm-sink-name">NO SINK CONFIGURED</div>
+                                        <div class="hpm-sink-note">
+                                            Alerts are recorded here and sent nowhere. Add one with
+                                            <code>AddHealthieSlackAlerts</code>, <code>AddHealthieWebhookAlerts</code>,
+                                            <code>AddHealthieMicrosoftTeamsAlerts</code> or
+                                            <code>AddHealthiePagerDutyAlerts</code>.
+                                        </div>
                                     </div>
+                                </div>
                             }
                             else
                             {
-                                <select class="hpm-select hpm-group-select" aria-label="Group"
-                                        title="Move this checker into a group"
-                                        value="@(selected.Group ?? string.Empty)" @onchange="OnGroupChanged">
-                                    <option value="">— none —</option>
-                                    @foreach (var group in AllGroups)
-                                    {
-                                        <option value="@group" selected="@(group == selected.Group)">@group</option>
-                                    }
-                                    <option value="@NewGroupOption">+ new group…</option>
-                                </select>
+                                @foreach (var sink in _alertInsights.Sinks)
+                                {
+                                    <div class="hpm-sink @(sink.IsHealthy ? "hpm-sink--ok" : "hpm-sink--failing")">
+                                        <span class="hpm-sink-dot" aria-hidden="true"></span>
+                                        <div class="hpm-sink-body">
+                                            <div class="hpm-sink-name">@sink.Name</div>
+                                            <div class="hpm-sink-note">
+                                                @sink.Delivered delivered · @sink.Failed failed
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
                             }
-
-                            <div class="hpm-stat-label" style="margin-top: 12px;" title="Tags describe a checker and filter the list. A checker can carry several; they do not decide its group.">TAGS</div>
-                            <div class="hpm-chips">
-                                @if (selected.Tags.Count == 0)
-                                {
-                                    <span class="hpm-chips-empty">None yet</span>
-                                }
-                                else
-                                {
-                                    @foreach (var tag in selected.Tags)
-                                    {
-                                        <span class="hpm-chip hpm-chip--editable">
-                                            @tag
-                                            <button type="button" class="hpm-chip-x" title="Remove the @tag tag"
-                                                    aria-label="Remove tag @tag" @onclick="@(() => RemoveTagAsync(tag))">@HealthieIcons.X</button>
-                                        </span>
-                                    }
-                                }
-                            </div>
-                            <div class="hpm-tag-add">
-                                <input type="text" placeholder="Add a tag" aria-label="Add a tag"
-                                       title="Type a tag and press Enter. Tags are shared and outlive a restart."
-                                       value="@_tagDraft" @oninput="@(e => _tagDraft = e.Value?.ToString())"
-                                       @onkeydown="OnTagDraftKeyDown" />
-                                <button type="button" class="hpm-sel-btn" title="Add this tag" @onclick="AddTagAsync">ADD</button>
-                            </div>
                         </div>
+                        @*
+                            Only the settings a running dispatcher actually honours. Its queue capacity and
+                            history length are fixed when it is built, so they are shown as read-only facts
+                            above rather than offered as controls that would quietly do nothing.
+                        *@
+                        @if (_alertConfiguration is not null && Options.AllowMutations && _settingsDraft is { } draft)
+                        {
+                            <div class="hpm-view-section">
+                                <h3 class="hpm-view-subtitle">Alert settings</h3>
+                                <p class="hpm-view-note">
+                                    Applies from the next alert. Held in memory, so a restart returns to whatever
+                                    <code>AddHealthieAlerts</code> was given.
+                                </p>
+
+                                <div class="hpm-fields">
+                                    <div class="hpm-field">
+                                        <label for="hpm-sev" title="The least severe health that raises an alert">MINIMUM SEVERITY</label>
+                                        <select id="hpm-sev" value="@draft.MinimumSeverity"
+                                                @onchange="ChangeSeverity">
+                                            @foreach (var health in new[] { PulseCheckerHealth.Suspicious, PulseCheckerHealth.Unhealthy })
+                                            {
+                                                <option value="@health" selected="@(health == draft.MinimumSeverity)">@health.ToString().ToUpperInvariant()</option>
+                                            }
+                                        </select>
+                                    </div>
+                                    <div class="hpm-field">
+                                        <label for="hpm-dedup" title="How long a checker stays quiet after alerting, so a flapping component cannot page somebody every second">DEDUPLICATION (SECONDS)</label>
+                                        <input id="hpm-dedup" type="number" min="0" value="@((int)draft.DeduplicationWindow.TotalSeconds)"
+                                               @onchange="@(e => _settingsDraft = draft with { DeduplicationWindow = TimeSpan.FromSeconds(int.TryParse(e.Value?.ToString(), out var s) ? s : 0) })" />
+                                    </div>
+                                    <div class="hpm-field">
+                                        <label for="hpm-timeout" title="How long a single sink gets before it is abandoned">DELIVERY TIMEOUT (SECONDS)</label>
+                                        <input id="hpm-timeout" type="number" min="1" value="@((int)draft.DeliveryTimeout.TotalSeconds)"
+                                               @onchange="@(e => _settingsDraft = draft with { DeliveryTimeout = TimeSpan.FromSeconds(int.TryParse(e.Value?.ToString(), out var s) ? s : 1) })" />
+                                    </div>
+                                </div>
+
+                                <label class="hpm-check">
+                                    <input type="checkbox" checked="@draft.SendRecoveries"
+                                           @onchange="@(e => _settingsDraft = draft with { SendRecoveries = (bool)e.Value! })" />
+                                    <span>Alert when a checker recovers, not only when it breaks</span>
+                                </label>
+
+                                @if (_settingsError is not null)
+                                {
+                                    <div class="hpm-field-error" role="alert">@_settingsError</div>
+                                }
+
+                                <div class="hpm-view-actions">
+                                    <button type="button" class="hpm-sel-btn hpm-sel-btn--primary" @onclick="ApplyAlertSettings">APPLY</button>
+                                    <button type="button" class="hpm-sel-btn" disabled="@_testing" @onclick="SendTestAlertAsync">
+                                        @(_testing ? "SENDING…" : "SEND TEST ALERT")
+                                    </button>
+                                </div>
+
+                                @if (_testResult is { } results)
+                                {
+                                    <div class="hpm-view-note">
+                                        @if (results.Count == 0)
+                                        {
+                                            <text>Nothing to deliver to, so the test alert was recorded and sent nowhere.</text>
+                                        }
+                                        else
+                                        {
+                                            <text>@results.Count(r => r.IsHealthy) of @results.Count sink(s) took it.</text>
+                                        }
+                                    </div>
+                                }
+                            </div>
                         }
-                    </div>
+                    </section>
+                </aside>
+            }
+            else if (_view == BoardView.Alerts)
+            {
+                <section class="hpm-view">
+                    <h2>Alerting is not installed</h2>
+                    <p class="hpm-view-note">Register <code>AddHealthieAlerts()</code> to record alerts, then add a delivery channel.
+                        Check history is available without alerting.</p>
                 </section>
             }
+            else if (_view == BoardView.Metrics && _metricsInsights is not null)
+            {
+                <section class="hpm-view" aria-label="Metrics">
+                    <div class="hpm-view-head">
+                        <div>
+                            <h2 class="hpm-view-title">METRICS</h2>
+                            <p class="hpm-view-sub">
+                                @if (_metrics is { } snapshot)
+                                {
+                                    <text>Since @snapshot.Since.ToString("u") · this process only</text>
+                                }
+                            </p>
+                        </div>
+                        <div class="hpm-spacer"></div>
+                        <button type="button" class="hpm-btn hpm-btn--sm" @onclick="LoadMetrics">REFRESH</button>
+                    </div>
 
-            <section class="hpm-panel">
-                <div class="hpm-log-head" title="State changes as they happen, newest first. Times are UTC.">
-                    <span class="hpm-eyebrow" style="margin: 0;">EVENT LOG</span>
-                    <div class="hpm-spacer"></div>
-                    <span class="hpm-log-led" aria-hidden="true"></span>
-                    <button type="button" class="hpm-icon-btn hpm-log-expand"
-                            title="Open the full event log" aria-label="Expand the event log"
-                            @onclick="ToggleLogAsync">@HealthieIcons.Expand</button>
-                </div>
-                <div class="hpm-log-body">
-                    @if (_events.Count == 0)
+                    <p class="hpm-view-note">
+                        Read from the <code>Healthie.NET</code> meter in this process. It is a live count,
+                        not a time series: nothing here survives a restart, and an OpenTelemetry exporter
+                        on the same meter is the way to keep history.
+                    </p>
+
+                    @if (_metrics is { } m)
                     {
-                        <div class="hpm-log-empty">Quiet so far. Events appear as checks change state.</div>
+                        <div class="hpm-metrics">
+                            <div class="hpm-metric">
+                                <div class="hpm-metric-label">CHECKS RUN</div>
+                                <div class="hpm-metric-value">@m.Checks</div>
+                            </div>
+                            <div class="hpm-metric">
+                                <div class="hpm-metric-label">HEALTHY</div>
+                                <div class="hpm-metric-value" style="color: var(--hpm-ok)">@(m.HealthyShare is { } share ? Percent(share) : "--")</div>
+                            </div>
+                            <div class="hpm-metric">
+                                <div class="hpm-metric-label" title="Checks whose result differed from the stored one. This is the one worth alerting on: the run counter climbs every tick, this moves only when something changed.">TRANSITIONS</div>
+                                <div class="hpm-metric-value">@m.Transitions</div>
+                            </div>
+                            <div class="hpm-metric @(m.HasOverlaps ? "hpm-metric--warn" : "")">
+                                <div class="hpm-metric-label" title="Triggers skipped because the previous check had not finished. A checker whose check outlasts its own interval looks healthy and is quietly running at a fraction of the rate it was asked to -- this is the only place it shows.">OVERLAPS</div>
+                                <div class="hpm-metric-value" style="color: @(m.HasOverlaps ? "var(--hpm-warn)" : "var(--hpm-text)")">@m.OverlappedTriggers</div>
+                            </div>
+                            <div class="hpm-metric">
+                                <div class="hpm-metric-label">MEAN CHECK</div>
+                                <div class="hpm-metric-value">@(m.MeanDuration is { } mean ? Milliseconds(mean) : "--")</div>
+                            </div>
+                            <div class="hpm-metric">
+                                <div class="hpm-metric-label">SLOWEST CHECK</div>
+                                <div class="hpm-metric-value">@(m.SlowestDuration is { } slowest ? Milliseconds(slowest) : "--")</div>
+                            </div>
+                        </div>
+
+                        <h3 class="hpm-view-subtitle">RESULTS BY HEALTH</h3>
+                        <div class="hpm-metrics">
+                            @foreach (var health in new[] { PulseCheckerHealth.Healthy, PulseCheckerHealth.Suspicious, PulseCheckerHealth.Unhealthy })
+                            {
+                                <div class="hpm-metric @HealthClass(health)">
+                                    <div class="hpm-metric-label">@health.ToString().ToUpperInvariant()</div>
+                                    <div class="hpm-metric-value" style="color: var(--hpm-status)">@m.ResultsByHealth.GetValueOrDefault(health)</div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </section>
+            }
+            else if (_view == BoardView.Configuration)
+            {
+                <section class="hpm-view">
+                    <h2>Workspace settings</h2>
+                    <h3 class="hpm-eyebrow">Presentation</h3>
+                    <dl class="hpm-settings">
+                        <dt>Dashboard title</dt><dd>@Options.DashboardTitle</dd>
+                        <dt>Appearance</dt><dd>@(_isDarkMode ? "Dark" : "Light")</dd>
+                        <dt>Theme switch</dt><dd>@(Options.EnableDarkModeToggle ? "Available" : "Hidden")</dd>
+                        <dt>Time display</dt><dd>UTC</dd>
+                        <dt>Checker controls</dt><dd>@(Options.AllowMutations ? "Enabled" : "Read-only")</dd>
+                    </dl>
+                    <p class="hpm-view-note">These options are set by the host application. Hiding controls does not authorize access to this dashboard.</p>
+                    <h3 class="hpm-eyebrow">Check settings</h3>
+                    <dl class="hpm-settings">
+                        <dt>Active cron schedules</dt><dd>@CronCheckerCount</dd>
+                        <dt>Checks recording history</dt><dd>@_states.Values.Count(s => s.IsHistoryEnabled) of @_states.Count</dd>
+                        <dt>Current interval rate</dt><dd>@ChecksPerMinute checks/min</dd>
+                    </dl>
+                    <p class="hpm-view-note">Schedules, failure thresholds and history are configured per check. Cron schedules are not included in the interval rate.</p>
+                </section>
+                <aside class="hpm-view">
+                    <h2>Aggregate pulse preview</h2>
+                    <AggregatePulse Preview="true" Tone="hpm-ok" Label="Healthy" Rate="@PulseRate" />
+                    <AggregatePulse Preview="true" Tone="hpm-warn" Label="Suspicious" Rate="@PulseRate" />
+                    <AggregatePulse Preview="true" Tone="hpm-crit" Label="Unhealthy" Rate="@PulseRate" />
+                    <h3 class="hpm-eyebrow">Dashboard integrations</h3>
+                    <dl class="hpm-settings">
+                        @foreach (var module in Integrations)
+                        {
+                            <dt>@module.Name</dt><dd>@(module.Available ? "Available" : "Not installed")</dd>
+                        }
+                    </dl>
+                </aside>
+            }
+            else if (_view == BoardView.History)
+            {
+                var currentRun = CurrentRun;
+                <div class="hpm-history">
+                    <div class="hpm-toolbar">
+                        <select class="hpm-select" aria-label="History for check" value="@_selected" @onchange="ChangeHistoryAsync">
+                            @foreach (var name in _states.Keys.OrderBy(DisplayNameOf, StringComparer.OrdinalIgnoreCase))
+                            {
+                                <option value="@name">@DisplayNameOf(name)</option>
+                            }
+                        </select>
+                        <select class="hpm-select" aria-label="Run outcome" @bind="_outcome" @bind:after="ClearRun">
+                            <option value="">All outcomes</option>
+                            @foreach (var outcome in Enum.GetValues<PulseCheckerHealth>())
+                            {
+                                <option value="@outcome">@outcome</option>
+                            }
+                        </select>
+                    </div>
+                    <RunLedger History="@(_selectedState?.History)" Enabled="@(_selectedState?.IsHistoryEnabled == true)"
+                               Outcome="@_outcome" Selected="currentRun" OnSelected="InspectRun" @key="_selected" />
+                </div>
+                <aside class="hpm-side" tabindex="-1" @ref="_detail">
+                    <button type="button" class="hpm-link hpm-return" @onclick="ReturnToList">↑ Back to list</button>
+                    @if (currentRun is { } recorded)
+                    {
+                        <section class="hpm-view @HealthClass(recorded.Health)">
+                            <div class="hpm-eyebrow">Recorded result · @recorded.ExecutedAt.ToString("u")</div>
+                            <h2>@DisplayNameOf(_selected!)</h2>
+                            <strong class="hpm-check-state">@recorded.Health</strong>
+                            <CheckReceipt Evidence="@recorded.Evidence" At="recorded.ExecutedAt" History="@(_selectedState!.History)" />
+                            <div class="hpm-message">@recorded.Message</div>
+                        </section>
+                    }
+                    else if (_run is not null)
+                    {
+                        <p role="status">This run is no longer in the filtered history. Choose another run.</p>
+                    }
+                </aside>
+            }
+            else
+            {
+                <div class="hpm-list @(_asCards ? "hpm-list--cards" : "") @(Options.AllowMutations ? "" : "hpm-list--readonly")">
+
+                    <div class="hpm-toolbar">
+                        <div class="hpm-search">
+                            <span class="hpm-search-icon" aria-hidden="true">@HealthieIcons.Search</span>
+                            <input type="text" placeholder="Search checks" aria-label="Search checkers"
+                                   title="Filter the list by checker name"
+                                   value="@_searchFilter" @oninput="OnSearchInput" />
+                        </div>
+                        <select class="hpm-select" aria-label="Filter by state" value="@_stateFilter" @onchange="OnStateFilterChanged">
+                            <option value="">All states</option>
+                            @foreach (var state in StateNames)
+                            {
+                                <option value="@state">@state</option>
+                            }
+                        </select>
+                        <select class="hpm-select" aria-label="Filter by group" value="@(_navSection ?? "")" @onchange="OnGroupFilterChanged">
+                            <option value="">All groups</option>
+                            @foreach (var group in _groups)
+                            {
+                                <option value="@group.Name">@group.Name</option>
+                            }
+                        </select>
+                        @if (_tags.Any())
+                        {
+                            <div class="hpm-field hpm-field--inline">
+                                <select class="hpm-select hpm-tag-filter" aria-label="Filter checkers by tag"
+                                        title="Show only the checkers carrying a tag"
+                                        value="@(_tagFilter ?? string.Empty)" @onchange="OnTagFilterChanged">
+                                    <option value="">All tags</option>
+                                    @foreach (var tag in _tags)
+                                    {
+                                        <option value="@tag" selected="@(tag == _tagFilter)">@tag</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        <button type="button" class="hpm-btn hpm-btn--sm @(_sectionByGroup ? "hpm-btn--on" : "")"
+                                title="@(_sectionByGroup ? "Show one flat list again" : "Collect the checkers into a section per group")"
+                                aria-pressed="@(_sectionByGroup ? "true" : "false")"
+                                @onclick="ToggleGrouping">GROUP</button>
+
+                        <div class="hpm-spacer"></div>
+
+                        <div class="hpm-viewswitch" role="group" aria-label="How to lay the checkers out">
+                            <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--sm @(_asCards ? "" : "hpm-btn--on")"
+                                    title="Show the checkers as rows" aria-label="Table view"
+                                    aria-pressed="@(_asCards ? "false" : "true")"
+                                    @onclick="@(() => _asCards = false)">@HealthieIcons.Rows</button>
+                            <button type="button" class="hpm-btn hpm-btn--icon hpm-btn--sm @(_asCards ? "hpm-btn--on" : "")"
+                                    title="Show the checkers as cards" aria-label="Card view"
+                                    aria-pressed="@(_asCards ? "true" : "false")"
+                                    @onclick="@(() => _asCards = true)">@HealthieIcons.Cards</button>
+                        </div>
+                    </div>
+
+                    @if (!_asCards)
+                    {
+                        <div class="hpm-list-head" aria-hidden="true">
+                            <span>Check · @_filtered.Count of @_states.Count</span>
+                            <span>State</span>
+                            <span>Rate</span>
+                            <span>Recent runs</span>
+                            <span class="hpm-right">Last run</span>
+                            @if (Options.AllowMutations)
+                            {
+                                <span class="hpm-right">Actions</span>
+                            }
+                        </div>
+                    }
+
+                    @if (_isLoading)
+                    {
+                        @for (var i = 0; i < 5; i++)
+                        {
+                            <div class="hpm-skeleton"></div>
+                        }
+                    }
+                    else if (_loadError is not null)
+                    {
+                        <div class="hpm-load-error" role="alert">
+                            <strong>CHECKER DATA UNAVAILABLE</strong>
+                            <span>@_loadError</span>
+                            <button type="button" class="hpm-btn hpm-btn--sm" @onclick="RetryLoadAsync">TRY AGAIN</button>
+                        </div>
+                    }
+                    else if (_filtered.Count == 0)
+                    {
+                        <div class="hpm-empty">
+                            @if (_states.Count == 0)
+                            {
+                                <span>No pulse checkers registered. Add a class deriving from <code>PulseChecker</code> to get started.</span>
+                            }
+                            else
+                            {
+                                <span>No checkers match the search@(_tagFilter is null ? "" : $" and the {_tagFilter} tag").</span>
+                            }
+                        </div>
+                    }
+                    else if (_sectionByGroup)
+                    {
+                        foreach (var group in _visibleGroups)
+                        {
+                            var collapsed = _collapsedGroups.Contains(group.Name);
+
+                            <div class="hpm-group @StatusClass(group.Worst)">
+                                <button type="button" class="hpm-group-head"
+                                        aria-expanded="@(collapsed ? "false" : "true")"
+                                        title="@(collapsed ? "Show" : "Hide") the @group.Rows.Count checker(s) in @group.Name"
+                                        @onclick="@(() => ToggleGroup(group.Name))">
+                                    <span class="hpm-group-chevron @(collapsed ? "" : "hpm-group-chevron--open")" aria-hidden="true">
+                                        @HealthieIcons.ChevronRight
+                                    </span>
+                                    <span class="hpm-group-name">@group.Name</span>
+                                    <span class="hpm-group-count">@group.Rows.Count</span>
+
+                                    <div class="hpm-spacer"></div>
+
+                                    <span class="hpm-group-stats">
+                                        <span class="hpm-gs hpm-gs--ok" title="@group.Healthy healthy">@group.Healthy</span>
+                                        <span class="hpm-gs hpm-gs--warn" title="@group.Suspicious suspicious">@group.Suspicious</span>
+                                        <span class="hpm-gs hpm-gs--crit" title="@group.Failing failing">@group.Failing</span>
+                                        @if (group.Inactive > 0)
+                                        {
+                                            <span class="hpm-gs" title="@group.Inactive paused or pending">@group.Inactive</span>
+                                        }
+                                    </span>
+                                </button>
+
+                                @if (!collapsed)
+                                {
+                                    <div class="hpm-group-body @(_asCards ? "hpm-group-body--cards" : "")">
+                                        @foreach (var item in group.Rows)
+                                        {
+                                            @checkerRow(item)
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
                     }
                     else
                     {
-                        @foreach (var entry in _events)
+                        foreach (var item in _filtered)
                         {
-                            <div class="hpm-event @StatusClass(entry.Status)">
-                                <span class="hpm-event-time">@entry.At.ToString("HH:mm:ss")</span>
-                                <span class="hpm-event-tag">[@entry.Tag]</span>
-                                <span class="hpm-event-text" title="@entry.Text">@entry.Text</span>
-                            </div>
+                            @checkerRow(item)
                         }
                     }
                 </div>
-            </section>
-        </aside>
+
+                <aside class="hpm-side @(_view == BoardView.Checkers ? "hpm-inspecting" : "")" tabindex="-1" @ref="_detail">
+                    <button type="button" class="hpm-link hpm-return" @onclick="ReturnToList">↑ Back to list</button>
+                    <section class="hpm-panel hpm-recent">
+                        <div class="hpm-log-head" title="State changes as they happen, newest first. Times are UTC.">
+                            <span class="hpm-eyebrow" style="margin: 0;">Recent changes · UTC</span>
+                            <div class="hpm-spacer"></div>
+                            <span class="hpm-log-led" aria-hidden="true"></span>
+                            <button type="button" class="hpm-icon-btn hpm-log-expand"
+                                    title="Open the full event log" aria-label="Expand the event log"
+                                    @onclick="ToggleLogAsync">@HealthieIcons.Expand</button>
+                        </div>
+                        <div class="hpm-log-body">
+                            @if (_events.Count == 0)
+                            {
+                                <div class="hpm-log-empty">Quiet so far. Events appear as checks change state.</div>
+                            }
+                            else
+                            {
+                                @foreach (var entry in _events.Take(6))
+                                {
+                                    <div class="hpm-event @StatusClass(entry.Status)">
+                                        <span class="hpm-event-time">@entry.At.ToString("HH:mm:ss")</span>
+                                        <span class="hpm-event-tag">[@entry.Tag]</span>
+                                        <span class="hpm-event-text" title="@entry.Text">@entry.Text</span>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    </section>
+                    @if (_selectedState is { } selected)
+                    {
+                        var selectedStatus = StatusOf(selected);
+
+                        <section class="hpm-panel @StatusClass(selectedStatus)">
+                            <div class="hpm-panel-head">
+                                <div class="hpm-eyebrow">Selected check @(selected.LastExecutionDateTime is { } last ? $"· {last:u}" : "")</div>
+                                <div class="hpm-sel-title">
+                                    <span class="hpm-sel-name">@DisplayNameOf(_selected!)</span>
+                                    <span class="hpm-tag">@StatusWord(selected)</span>
+                                </div>
+                                <div class="hpm-sel-fullname">@_selected</div>
+                            </div>
+
+                            <div class="hpm-panel-body">
+                                <CheckReceipt Evidence="@(selected.LastResult?.Evidence)" At="selected.LastExecutionDateTime" History="selected.History" />
+                                <button type="button" class="hpm-link" @onclick="@(() => ShowViewAsync(BoardView.History))">Open run history →</button>
+                                <div class="hpm-stats">
+                                    <div class="hpm-stat">
+                                        <div class="hpm-stat-label">UPTIME</div>
+                                        <div class="hpm-stat-value" style="color: @UptimeColor(_selected!)">@Uptime(_selected!)</div>
+                                    </div>
+                                    @* Beside the run-based figure above, so the two are read against each other. *@
+                                    @if (_uptime is { } uptime)
+                                    {
+                                        <div class="hpm-stat">
+                                            <div class="hpm-stat-label" title="Measured over real time from recorded segments, not from the runs still in history">24H</div>
+                                            <div class="hpm-stat-value">@Percent(uptime.Percentage)</div>
+                                        </div>
+                                        @if (uptime.LongestOutage is { } outage)
+                                        {
+                                            <div class="hpm-stat">
+                                                <div class="hpm-stat-label" title="The longest unbroken unhealthy stretch in that window -- a hundred blips and one long outage give the same percentage">WORST</div>
+                                                <div class="hpm-stat-value" style="color: var(--hpm-crit)">@Duration(outage)</div>
+                                            </div>
+                                        }
+                                    }
+                                    <div class="hpm-stat">
+                                        <div class="hpm-stat-label">FAILS</div>
+                                        <div class="hpm-stat-value" style="color: @(selected.ConsecutiveFailureCount > 0 ? "var(--hpm-crit)" : "var(--hpm-text)")">
+                                            @FailuresLabel(selected)
+                                        </div>
+                                    </div>
+                                    <div class="hpm-stat">
+                                        <div class="hpm-stat-label">STATE</div>
+                                        <div class="hpm-stat-value" style="color: @(selected.IsActive ? "var(--hpm-ok)" : "var(--hpm-faint)")">
+                                            @(selected.IsActive ? "LIVE" : "IDLE")
+                                        </div>
+                                    </div>
+                                </div>
+
+                                @if (selected.LastResult is null)
+                                {
+                                    <div class="hpm-message">No result recorded yet.</div>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(selected.LastResult.Message))
+                                {
+                                    <div class="hpm-message">@selected.LastResult.Message</div>
+                                }
+
+                                @*
+                                    Everything in here changes the checker rather than reporting it, so a
+                                    read-only board stops at the message above. What it drops is still
+                                    legible elsewhere: the interval is the rate on the row, the threshold is
+                                    the denominator in FAILS, and the group and tags are chips on the row.
+                                *@
+                                @*
+                                    Explaining is a read, but it spends money on the host's account and takes
+                                    seconds, so it sits with the actions rather than with the readings.
+                                *@
+                                @if (_diagnosisInsights is not null && Options.AllowMutations)
+                                {
+                                    <div class="hpm-explain">
+                                        <button type="button" class="hpm-sel-btn hpm-sel-btn--explain"
+                                                disabled="@_diagnosing"
+                                                title="Ask the configured model to explain this checker's recent failures"
+                                                @onclick="@(() => ExplainAsync(_selected!))">
+                                            @(_diagnosing ? "THINKING..." : "EXPLAIN")
+                                        </button>
+                                        @if (_diagnosis is { } diagnosis)
+                                        {
+                                            <p class="hpm-explain-text">@diagnosis</p>
+                                        }
+                                    </div>
+                                }
+
+                                @if (Options.AllowMutations)
+                                {
+                                    <div class="hpm-sel-actions">
+                                        <button type="button" class="hpm-sel-btn hpm-sel-btn--primary" @onclick="@(() => TriggerCheckerAsync(_selected!))">RUN NOW</button>
+                                        <button type="button" class="hpm-sel-btn" @onclick="@(() => ToggleCheckerAsync(_selected!, selected.IsActive))">@(selected.IsActive ? "PAUSE" : "START")</button>
+                                        <button type="button" class="hpm-sel-btn hpm-sel-btn--reset" @onclick="@(() => ResetCheckerAsync(_selected!))">RESET</button>
+                                    </div>
+
+                                    <div class="hpm-fields">
+                                        @*
+                                            Disabled while a cron expression is in force rather than left
+                                            live: the schedule overrides the interval, so a picker that
+                                            still moved would store a value nothing reads.
+                                        *@
+                                        <div class="hpm-field">
+                                            <label for="hpm-interval" title="@(selected.EffectiveSchedule.IsCron ? "Not in use: this checker runs on the cron expression below. Clear it to go back to an interval." : "How often this check runs on its own")">INTERVAL</label>
+                                            <select id="hpm-interval" value="@selected.Interval"
+                                                    disabled="@selected.EffectiveSchedule.IsCron"
+                                                    @onchange="OnIntervalChanged">
+                                                @foreach (var interval in Intervals)
+                                                {
+                                                    <option value="@interval" selected="@(interval == selected.Interval)">@Describe(interval)</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div class="hpm-field">
+                                            <label for="hpm-threshold" title="How many failures in a row before this is called failing rather than suspicious. 0 means the first failure counts.">FAIL THRESHOLD</label>
+                                            <input id="hpm-threshold" type="number" min="0" value="@selected.UnhealthyThreshold" @onchange="OnThresholdChanged" />
+                                        </div>
+                                    </div>
+
+                                    <div class="hpm-field hpm-field--cron">
+                                        <label for="hpm-cron" title="A standard Unix cron expression -- five fields, or six with a leading seconds field. Evaluated in UTC. Leave it empty to run on the interval instead.">CRON SCHEDULE</label>
+                                        <input id="hpm-cron" type="text" spellcheck="false"
+                                               placeholder="empty -- runs on the interval above"
+                                               aria-describedby="@(_scheduleError is null ? null : "hpm-cron-error")"
+                                               aria-invalid="@(_scheduleError is not null ? "true" : null)"
+                                               value="@_cronDraft"
+                                               @oninput="@(e => _cronDraft = e.Value?.ToString())"
+                                               @onkeydown="OnCronKeyDown" />
+                                        @if (_scheduleError is not null)
+                                        {
+                                            <div id="hpm-cron-error" class="hpm-field-error" role="alert">@_scheduleError</div>
+                                        }
+                                        else
+                                        {
+                                            <div class="hpm-field-hint">Enter to apply, Escape to undo. e.g. <code>0 6 * * MON-FRI</code></div>
+                                        }
+                                    </div>
+
+                                    <div class="hpm-tags-editor">
+                                        <div class="hpm-stat-label" title="The one group this checker belongs to.">GROUP</div>
+                                        @if (_isNamingGroup)
+                                        {
+                                            <div class="hpm-tag-add">
+                                                <input type="text" placeholder="New group name" aria-label="New group name"
+                                                       title="Name the group and press Enter. Escape to cancel."
+                                                       value="@_groupDraft" @oninput="@(e => _groupDraft = e.Value?.ToString())"
+                                                       @onkeydown="OnGroupDraftKeyDown" />
+                                                <button type="button" class="hpm-sel-btn" title="Move this checker into the new group"
+                                                        @onclick="CommitNewGroupAsync">SET</button>
+                                            </div>
+                                    }
+                                    else
+                                    {
+                                        <select class="hpm-select hpm-group-select" aria-label="Group"
+                                                title="Move this checker into a group"
+                                                value="@(selected.Group ?? string.Empty)" @onchange="OnGroupChanged">
+                                            <option value="">— none —</option>
+                                            @foreach (var group in AllGroups)
+                                            {
+                                                <option value="@group" selected="@(group == selected.Group)">@group</option>
+                                            }
+                                            <option value="@NewGroupOption">+ new group…</option>
+                                        </select>
+                                    }
+
+                                    <div class="hpm-stat-label" style="margin-top: 12px;" title="Tags describe a checker and filter the list. A checker can carry several; they do not decide its group.">TAGS</div>
+                                    <div class="hpm-chips">
+                                        @if (selected.Tags.Count == 0)
+                                        {
+                                            <span class="hpm-chips-empty">None yet</span>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var tag in selected.Tags)
+                                            {
+                                                <span class="hpm-chip hpm-chip--editable">
+                                                    @tag
+                                                    <button type="button" class="hpm-chip-x" title="Remove the @tag tag"
+                                                            aria-label="Remove tag @tag" @onclick="@(() => RemoveTagAsync(tag))">@HealthieIcons.X</button>
+                                                </span>
+                                            }
+                                        }
+                                    </div>
+                                    <div class="hpm-tag-add">
+                                        <input type="text" placeholder="Add a tag" aria-label="Add a tag"
+                                               title="Type a tag and press Enter. Tags are shared and outlive a restart."
+                                               value="@_tagDraft" @oninput="@(e => _tagDraft = e.Value?.ToString())"
+                                               @onkeydown="OnTagDraftKeyDown" />
+                                        <button type="button" class="hpm-sel-btn" title="Add this tag" @onclick="AddTagAsync">ADD</button>
+                                    </div>
+                                </div>
+                                }
+                            </div>
+                        </section>
+                    }
+                </aside>
+            }
+        </div>
     </div>
 </div>

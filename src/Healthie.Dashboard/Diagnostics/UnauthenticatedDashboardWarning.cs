@@ -1,4 +1,6 @@
+using Healthie.Dashboard.Components;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Endpoints;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -50,19 +52,22 @@ internal sealed class UnauthenticatedDashboardWarning(
 
     private void Warn()
     {
-        var dashboard = endpoints.Endpoints
-            .OfType<RouteEndpoint>()
-            .FirstOrDefault(endpoint => string.Equals(
-                "/" + endpoint.RoutePattern.RawText?.TrimStart('/'),
-                StartupExtensions.DashboardPath,
-                StringComparison.OrdinalIgnoreCase));
+        var dashboard = endpoints.Endpoints.FirstOrDefault(endpoint =>
+            endpoint.Metadata.GetMetadata<StartupExtensions.StandaloneDashboardEndpoint>() is not null
+            && endpoint.Metadata.GetMetadata<ComponentTypeMetadata>()?.Type == typeof(StandaloneDashboardPage));
 
-        // Not mapped at all, or already behind an authorization policy.
-        if (dashboard is null || dashboard.Metadata.GetMetadata<IAuthorizeData>() is not null)
+        if (dashboard is null)
         {
             return;
         }
 
-        Log.DashboardIsUnauthenticatedAndWritable(logger, StartupExtensions.DashboardPath);
+        var metadata = dashboard.Metadata;
+        var protectedPage = metadata.GetMetadata<IAllowAnonymous>() is null
+            && (metadata.GetMetadata<IAuthorizeData>() is not null
+                || metadata.GetMetadata<AuthorizationPolicy>() is not null);
+        if (!protectedPage)
+        {
+            Log.DashboardIsUnauthenticatedAndWritable(logger, StartupExtensions.DashboardPath);
+        }
     }
 }

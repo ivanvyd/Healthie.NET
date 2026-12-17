@@ -1,5 +1,5 @@
-﻿/*
- * Healthie.NET dashboard -- Pulse Monitor.
+/*
+ * Healthie.NET dashboard -- Evidence Ledger.
  *
  * No third-party CSS and no web fonts: this ships inside someone else's application, which may run
  * air-gapped, so it must not reach out to a font CDN at render time. The type stack asks for IBM
@@ -9,23 +9,35 @@
 
 .healthie-dashboard {
     /* Dark is the default: this is a wall-display tool. */
-    --hpm-bg: #05080A;
-    --hpm-panel: #0B1013;
-    --hpm-panel2: #111820;
-    --hpm-line: #1A232B;
-    --hpm-line2: #263340;
+    --hpm-bg: #10141b;
+    --hpm-panel: #171d27;
+    --hpm-panel2: #1e2734;
+    --hpm-line: #293344;
+    --hpm-line2: #39475a;
     --hpm-text: #DFE9EE;
-    --hpm-muted: #7C8C97;
-    --hpm-faint: #71838D;
+    --hpm-muted: #a1afc2;
+    --hpm-faint: #a3b2c5;
     --hpm-ok: #38E08F;
     --hpm-ok-bg: rgba(56, 224, 143, 0.09);
     --hpm-warn: #FFC24B;
     --hpm-warn-bg: rgba(255, 194, 75, 0.10);
-    --hpm-crit: #FF5A64;
+    --hpm-crit: #ff7a82;
     --hpm-crit-bg: rgba(255, 90, 100, 0.11);
-    --hpm-paused: #7C8C97;
+    --hpm-paused: #a1afc2;
     --hpm-paused-bg: rgba(74, 88, 98, 0.18);
-    --hpm-grid: rgba(56, 224, 143, 0.05);
+    --hpm-accent: #97baff;
+    --hpm-selection: #233452;
+    --hpm-rail: #131923;
+    --hpm-rail-width: 198px;
+    --hpm-spacing: clamp(12px, 1.6vw, 24px);
+
+    display: grid;
+    grid-template-columns: var(--hpm-rail-width) minmax(0, 1fr);
+    align-items: start;
+    font-size: 13px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    container: dashboard / inline-size;
 
     --hpm-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     --hpm-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -79,23 +91,25 @@
 }
 
 .healthie-dashboard[data-hpm="light"] {
-    --hpm-bg: #EFF3F2;
+    --hpm-bg: #f8f9f7;
     --hpm-panel: #FFFFFF;
-    --hpm-panel2: #E6ECEA;
-    --hpm-line: #DAE2E0;
-    --hpm-line2: #C2CDCA;
-    --hpm-text: #12181B;
-    --hpm-muted: #5A6A70;
-    --hpm-faint: #5C6C72;
-    --hpm-ok: #0B9E5E;
+    --hpm-panel2: #eff1f0;
+    --hpm-line: #e0e5e6;
+    --hpm-line2: #cdd5dc;
+    --hpm-text: #1e2938;
+    --hpm-muted: #536476;
+    --hpm-faint: #546477;
+    --hpm-ok: #087348;
     --hpm-ok-bg: rgba(11, 158, 94, 0.10);
-    --hpm-warn: #B57A0D;
+    --hpm-warn: #925900;
     --hpm-warn-bg: rgba(181, 122, 13, 0.12);
-    --hpm-crit: #D23440;
+    --hpm-crit: #bd292d;
     --hpm-crit-bg: rgba(210, 52, 64, 0.10);
-    --hpm-paused: #5A6A70;
+    --hpm-paused: #536476;
     --hpm-paused-bg: rgba(147, 162, 168, 0.16);
-    --hpm-grid: rgba(11, 158, 94, 0.06);
+    --hpm-accent: #214ed6;
+    --hpm-selection: #edf1ff;
+    --hpm-rail: #eff1ee;
 }
 
 /* Health is carried by these, named once and reused wherever a status colour is needed. */
@@ -117,73 +131,227 @@
     font-family: inherit;
 }
 
-/* ---------------------------------------------------------------- header -- */
 
-.hpm-header {
-    border-bottom: 1px solid var(--hpm-line);
-    background: var(--hpm-panel);
+.healthie-dashboard[aria-busy="true"] { cursor: progress; }
+.healthie-dashboard[aria-busy="true"] :is(button, input, select) { pointer-events: none; opacity: .6; }
+
+.healthie-dashboard :is(button, input, select, a):focus-visible {
+    outline: 2px solid var(--hpm-accent);
+    outline-offset: -2px;
 }
 
-.hpm-header-inner {
-    max-width: 1500px;
-    margin: 0 auto;
-    padding: 14px 26px 0;
+.healthie-dashboard svg.healthie-icon { width: 16px; height: 16px; flex: none; }
+.healthie-dashboard :is(button, select):disabled { opacity: .55; cursor: not-allowed; }
+.healthie-dashboard :is(input, select, button) { max-width: 100%; min-width: 0; }
+.healthie-dashboard h2, .healthie-dashboard h3 { margin: 0; font-size: 16px; }
+.healthie-dashboard h3 { font-size: 14px; }
+.healthie-dashboard.hpm-body--nav-collapsed { --hpm-rail-width: 56px; }
+.hpm-spacer { flex: 1; }
+
+/* The rail remains independent of the host's page. On small screens it becomes a
+   modal with the same focus handling as the legend and event log. */
+.hpm-nav {
+    position: sticky;
+    top: 0;
     display: flex;
-    align-items: center;
-    gap: 14px;
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: 12px;
+    height: 100dvh;
+    max-height: 100%;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 8px;
+    background: var(--hpm-rail);
+    border-right: 1px solid var(--hpm-line);
 }
 
-.hpm-brand {
+.hpm-brand, .hpm-nav-item, .hpm-nav-toggle, .hpm-mark {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.hpm-brand { min-height: 40px; padding-left: 4px; }
+.hpm-mark {
+    color: var(--hpm-panel);
+    background: var(--hpm-text);
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+}
+
+.hpm-wordmark { font-size: 12px; font-weight: 750; letter-spacing: -.03em; }
+.hpm-nav-toggle, .hpm-nav-item {
+    cursor: pointer;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    color: var(--hpm-text);
+}
+
+.hpm-nav-toggle { margin-left: auto; padding: 9px; color: var(--hpm-muted); }
+.hpm-nav-item {
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 9px;
+    margin: 2px 0;
+    font-size: 13px;
+    text-align: left;
+}
+
+.hpm-nav-item:hover, .hpm-nav-toggle:hover { background: var(--hpm-bg); }
+.hpm-nav-item--current, .hpm-nav-item--current:hover {
+    background: var(--hpm-selection);
+    color: var(--hpm-accent);
+    box-shadow: inset 2px 0 var(--hpm-accent);
+    font-weight: 650;
+}
+
+.hpm-nav-heading, .hpm-nav-foot {
+    text-transform: uppercase;
+    font: 600 10px/1.6 var(--hpm-mono);
+    letter-spacing: .05em;
+    color: var(--hpm-muted);
+    padding: 14px 10px 6px;
+}
+
+.hpm-nav-foot { margin-top: auto; padding-bottom: 14px; }
+.hpm-workspace {
+    background: var(--hpm-panel);
+    padding: 8px;
+    margin: 0 4px 12px;
+    border: 1px solid var(--hpm-line);
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.hpm-nav-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpm-nav-count { margin-left: auto; color: var(--hpm-muted); font-size: 11px; }
+.hpm-nav-count--warn { color: var(--hpm-crit); }
+.hpm-nav-dot { background: var(--hpm-status); width: 7px; height: 7px; margin: 0 4px; border-radius: 50%; flex: none; }
+.hpm-mobile-menu { display: none; }
+
+.hpm-body--nav-collapsed:not(.hpm-drawer-open) .hpm-nav
+    :is(.hpm-wordmark, .hpm-mark, .hpm-nav-text, .hpm-nav-count, .hpm-nav-heading, .hpm-nav-foot, .hpm-workspace, .hpm-nav-group) {
+    display: none;
+}
+
+.hpm-body--nav-collapsed:not(.hpm-drawer-open) .hpm-nav-item { justify-content: center; }
+.hpm-body--nav-collapsed:not(.hpm-drawer-open) .hpm-brand { padding: 0; }
+.hpm-body--nav-collapsed:not(.hpm-drawer-open) .hpm-nav-toggle { margin: auto; }
+.healthie-dashboard.hpm-drawer-open { overflow: hidden; }
+.hpm-drawer-open .hpm-nav {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(290px, 90vw);
+    z-index: 49;
+    padding: 14px;
+}
+.hpm-drawer-open .hpm-nav-item { min-height: 44px; }
+.hpm-work { grid-column: 2; min-width: 0; overflow-wrap: anywhere; container: work / inline-size; }
+.hpm-header, .hpm-heading, .hpm-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+}
+.hpm-header {
+    min-height: 56px;
+    background: var(--hpm-panel);
+    border-bottom: 1px solid var(--hpm-line);
+    padding: 6px var(--hpm-spacing);
+}
+
+.hpm-breadcrumb, .hpm-heading p, .hpm-clock { font-size: 12px; color: var(--hpm-muted); }
+.hpm-clock { font-family: var(--hpm-mono); }
+.hpm-breadcrumb strong { color: var(--hpm-text); }
+.hpm-breadcrumb span { margin: 0 8px; }
+.hpm-heading { justify-content: space-between; margin: 0 var(--hpm-spacing); padding: 14px 0; border-bottom: 1px solid var(--hpm-line); }
+.hpm-heading h1 { font-size: 24px; letter-spacing: -.035em; font-weight: 680; margin: 0; }
+.hpm-heading p { margin: 1px 0 0; }
+.hpm-summary {
+    margin: 14px var(--hpm-spacing) 0;
+    padding: 12px 0;
+    background: var(--hpm-panel);
+    border: 1px solid var(--hpm-line);
+    border-radius: 7px;
+}
+
+.hpm-summary > span {
+    color: var(--hpm-muted);
+    font-size: 12px;
+    padding: 0 clamp(10px, 1.9vw, 30px);
+    border-left: 1px solid var(--hpm-line);
+}
+
+.hpm-summary > span:first-child { border: none; }
+.hpm-summary b { color: var(--hpm-status, var(--hpm-text)); font-size: 23px; margin-right: 6px; }
+.hpm-changes { margin: 0 18px 0 auto; }
+.hpm-changes .hpm-blip { height: 9px; }
+.hpm-changes .hpm-blips { height: 9px; }
+
+/* Scale the entire 220px tile and its travel together. Drawing into a smaller
+   viewport alone would hide the peaks and create a jump at the seam. */
+.hpm-trace-wrap {
     display: flex;
     align-items: center;
     gap: 10px;
-}
-
-.hpm-wordmark {
-    font-family: var(--hpm-mono);
-    font-weight: 600;
-    font-size: 14px;
-    letter-spacing: 0.14em;
-}
-
-.hpm-led {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--hpm-status, var(--hpm-ok));
-    animation: hpm-led 1.6s ease infinite;
-    flex: none;
-}
-
-.hpm-led--steady {
-    animation: none;
-}
-
-.hpm-led--urgent {
-    animation-duration: 0.8s;
-}
-
-.hpm-overall {
-    font-family: var(--hpm-mono);
-    font-size: 11px;
-    letter-spacing: 0.1em;
+    padding: 2px 12px 2px 6px;
     color: var(--hpm-status);
     background: var(--hpm-status-bg);
-    padding: 3px 10px;
-    border-radius: 4px;
+    border-radius: 6px;
 }
 
-.hpm-spacer {
-    flex: 1;
+.hpm-trace { width: 126px; height: 32px; overflow: hidden; flex: none; }
+.hpm-trace-scale { position: relative; width: 200%; height: 64px; transform: scale(.5); transform-origin: top left; }
+.hpm-trace svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 64px;
+    /* Overdrawn by exactly one pattern tile so the scroll loops seamlessly. */
+    width: calc(100% + 220px);
+    animation: hpm-scroll 4.2s linear infinite;
 }
 
-.hpm-clock {
-    font-family: var(--hpm-mono);
+
+.hpm-trace-label { display: grid; gap: 0; font-size: 12px; }
+.hpm-trace-label span { color: var(--hpm-muted); font-size: 11px; }
+.hpm-preview { padding: 9px; }
+.hpm-preview .hpm-trace { width: 45%; }
+.hpm-preview svg { animation: none; }
+
+.hpm-body {
+    padding: 14px var(--hpm-spacing) 36px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(335px, 36%, 470px);
+    gap: 14px;
+    align-items: start;
+}
+.hpm-body > * { min-width: 0; }
+.hpm-body > :only-child { grid-column: 1 / -1; }
+.hpm-return { display: none; }
+.hpm-side { display: flex; flex-direction: column; gap: 12px; scroll-margin-block-start: 10px; }
+.hpm-inspecting .hpm-recent { order: 1; }
+.hpm-link {
+    padding: 7px 10px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: var(--hpm-selection);
+    color: var(--hpm-accent);
     font-size: 12px;
-    color: var(--hpm-muted);
+    font-weight: 650;
 }
-
+.hpm-link:hover { border-color: var(--hpm-accent); }
+.hpm-panel-body .hpm-link { margin: 0 0 12px; }
+.hpm-actions { flex-wrap: wrap; align-items: center; }
 .hpm-search {
     position: relative;
     display: flex;
@@ -247,229 +415,70 @@
 .hpm-btn--theme { color: var(--hpm-muted); }
 .hpm-btn--theme:hover { color: var(--hpm-text); }
 
-/* ------------------------------------------------------- aggregate pulse -- */
 
-.hpm-trace-wrap {
-    max-width: 1500px;
-    margin: 0 auto;
-    padding: 10px 26px 0;
-    overflow: hidden;
-}
-
-.hpm-trace {
-    height: 64px;
-    position: relative;
-    overflow: hidden;
-    background-image:
-        linear-gradient(var(--hpm-grid) 1px, transparent 1px),
-        linear-gradient(90deg, var(--hpm-grid) 1px, transparent 1px);
-    background-size: 22px 22px;
-    border: 1px solid var(--hpm-line);
-    border-bottom: none;
-    border-radius: 8px 8px 0 0;
-}
-
-.hpm-trace svg {
-    position: absolute;
-    top: 0;
-    left: 0;
-    height: 64px;
-    /* Overdrawn by exactly one pattern tile so the scroll loops seamlessly. */
-    width: calc(100% + 220px);
-    animation: hpm-scroll 4.2s linear infinite;
-}
-
-.hpm-trace-label {
-    position: absolute;
-    right: 12px;
-    top: 8px;
-    font-family: var(--hpm-mono);
-    font-size: 10.5px;
-    color: var(--hpm-faint);
-    letter-spacing: 0.08em;
-}
-
-/* ------------------------------------------------------------------ body -- */
-
-.hpm-body {
-    --hpm-nav-w: 208px;
-
-    max-width: 1500px;
-    margin: 0 auto;
-    padding: 22px 26px 70px;
-    display: grid;
-    grid-template-columns: var(--hpm-nav-w) minmax(0, 1fr) 400px;
-    gap: 18px;
-    align-items: start;
-}
-
-.hpm-body--nav-collapsed {
-    --hpm-nav-w: 54px;
-}
-
-/*
-    The column header and the rows share one track definition, so they stay aligned. It lives here
-    as a custom property rather than on the rows themselves because two things override it -- a
-    read-only board drops the controls column, and a narrow viewport folds the row to three -- and
-    as separate rule sets they fought over specificity. `.hpm-list--readonly .hpm-row` outranks a
-    bare `.hpm-row` in a media query, so on a read-only board the fold silently never applied and
-    every row kept five tracks demanding 556px inside 342px: 214px of columns clipped off a phone,
-    with the name squeezed to its 160px minimum to make room for them. Declared once, on the one
-    element both variants already sit on, it cannot be won by the wrong rule.
-*/
+/* One track definition per density, shared by heading and rows. */
 .hpm-list {
-    --hpm-row-tracks: 18px minmax(160px, 1.2fr) 92px minmax(140px, 1fr) 90px 100px;
-
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-/*
-    A read-only board renders no per-row controls, so the track they sat in goes too. Leaving it
-    would reserve 100px of nothing down the right of every row -- and, because the header shares
-    this definition, it has to be dropped from both at once or the two stop lining up.
-*/
-.hpm-list--readonly {
-    --hpm-row-tracks: 18px minmax(160px, 1.2fr) 92px minmax(140px, 1fr) 90px;
-}
-
-.hpm-row,
-.hpm-list-head {
-    display: grid;
-    grid-template-columns: var(--hpm-row-tracks);
-    gap: 14px;
-    align-items: center;
-}
-
-.hpm-list-head {
-    padding: 2px 16px 6px;
-    font-family: var(--hpm-mono);
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--hpm-faint);
-}
-
-.hpm-list-head .hpm-right {
-    text-align: right;
-}
-
-.hpm-row {
-    padding: 12px 16px;
+    --hpm-columns: minmax(118px, 1.8fr) 86px minmax(44px, .5fr) minmax(54px, 1fr) 62px;
+    --hpm-tracks: var(--hpm-columns) 88px;
     background: var(--hpm-panel);
     border: 1px solid var(--hpm-line);
-    border-left: 3px solid var(--hpm-status);
-    border-radius: 10px;
+    border-radius: 7px;
+    container: inventory / inline-size;
+}
+
+.hpm-list--readonly { --hpm-tracks: var(--hpm-columns); }
+.hpm-row, .hpm-list-head {
+    display: grid;
+    grid-template-columns: var(--hpm-tracks);
+    gap: 8px;
+    align-items: center;
+    padding: 6px 12px;
+}
+.hpm-row {
+    min-height: 46px;
+    border-top: 1px solid var(--hpm-line);
     cursor: pointer;
-    text-align: left;
-    width: 100%;
-    font: inherit;
-    color: inherit;
-    animation: hpm-in 0.3s ease both;
 }
-
-.hpm-row:hover {
+.hpm-list-head {
     background: var(--hpm-panel2);
+    font: 600 10px var(--hpm-mono);
+    text-transform: uppercase;
+    color: var(--hpm-muted);
+    padding-block: 9px;
 }
-
+.hpm-right { text-align: right; }
+.hpm-row:hover, .hpm-record:hover { background: var(--hpm-panel2); }
+.hpm-row--selected, .hpm-record[aria-pressed="true"] {
+    background: var(--hpm-selection);
+    box-shadow: inset 2px 0 var(--hpm-accent);
+}
 .hpm-row-select {
-    min-width: 0;
-    padding: 0;
     border: 0;
     background: transparent;
+    padding: 0;
     color: inherit;
-    font: inherit;
     text-align: left;
     cursor: pointer;
 }
-
-.hpm-row-select:focus-visible {
-    outline: 2px solid var(--hpm-status);
-    outline-offset: 2px;
-    border-radius: 4px;
-}
-
-.hpm-row--selected {
-    border-color: var(--hpm-line2);
-}
-
-.hpm-row-name {
-    min-width: 0;
-}
-
-.hpm-row-title,
-.hpm-row-sub {
-    display: block;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.hpm-row-title {
-    font-weight: 600;
-    font-size: 14px;
-}
-
-.hpm-row-sub {
-    font-family: var(--hpm-mono);
-    font-size: 10.5px;
-    color: var(--hpm-faint);
-    margin-top: 2px;
-}
-
-.hpm-rate {
-    font-family: var(--hpm-mono);
-    font-size: 16px;
+.hpm-check-state {
+    color: var(--hpm-status);
+    font-size: 12px;
     font-weight: 600;
 }
-
-.hpm-rate--paused {
-    color: var(--hpm-faint);
-}
-
-.hpm-rate-unit {
-    font-family: var(--hpm-mono);
-    font-size: 9.5px;
-    color: var(--hpm-faint);
-    display: block;
-}
-
-.hpm-blips {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 26px;
-    border-bottom: 1px solid var(--hpm-line);
-}
-
-.hpm-blip {
-    flex: 1;
-    max-width: 7px;
-    background: var(--hpm-status);
-    border-radius: 1px;
-    align-self: flex-end;
-}
-
-/* Height carries severity too, so a failing run reads without relying on colour. */
-.hpm-blip--ok { height: 9px; }
-.hpm-blip--warn { height: 18px; }
-.hpm-blip--crit { height: 24px; }
-
-.hpm-blips-empty {
-    font-family: var(--hpm-mono);
-    font-size: 10px;
-    color: var(--hpm-faint);
-    align-self: center;
-}
-
-.hpm-time {
-    font-family: var(--hpm-mono);
-    font-size: 11px;
-    color: var(--hpm-muted);
-    text-align: right;
-    white-space: nowrap;
-}
-
+.hpm-check-state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 5px; }
+.hpm-row-title, .hpm-row-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpm-row-title { font-weight: 650; font-size: 13px; }
+.hpm-row-sub { font-size: 11px; color: var(--hpm-muted); }
+.hpm-rate-cell { font: 12px var(--hpm-mono); min-width: 0; }
+.hpm-rate-unit { display: block; color: var(--hpm-muted); font-size: 10px; }
+.hpm-rate--cron { font-size: 10px; }
+.hpm-blips { display: flex; align-items: end; gap: min(2px, 1.5%); height: 16px; }
+.hpm-blip { flex: 1; max-width: 7px; border-radius: 1px; background: var(--hpm-status); }
+.hpm-blip--ok { height: 9px; opacity: .65; }
+.hpm-blip--warn { height: 12px; }
+.hpm-blip--crit { height: 16px; }
+.hpm-blips-empty, .hpm-time { font: 11px var(--hpm-mono); color: var(--hpm-muted); }
+.hpm-time { text-align: right; }
 .hpm-row-actions {
     display: flex;
     gap: 4px;
@@ -547,14 +556,6 @@
 }
 
 /* ------------------------------------------------------------ side panel -- */
-
-.hpm-side {
-    position: sticky;
-    top: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-}
 
 .hpm-panel {
     background: var(--hpm-panel);
@@ -673,15 +674,9 @@
     background: var(--hpm-panel2);
 }
 
-.hpm-sel-btn--primary {
-    border: none;
-    background: var(--hpm-ok);
-    color: var(--hpm-bg);
-}
-
 .hpm-sel-btn--primary:hover {
-    opacity: 0.88;
-    background: var(--hpm-ok);
+    border-color: var(--hpm-accent);
+    background: var(--hpm-selection);
 }
 
 .hpm-sel-btn--reset {
@@ -782,81 +777,6 @@
     white-space: nowrap;
 }
 
-/* ------------------------------------------------------------ responsive -- */
-
-/*
-    The detail panel drops below the list; the rail keeps its column.
-
-    1400 and not 1100, because 1100 left a band where the three columns still fitted the viewport
-    but the middle one no longer fitted a row. A full row's tracks need 670px -- 600px of tracks
-    plus five 14px gaps -- and with its padding and borders that wants a 706px column; the list gets
-    the viewport less the rail (208), the panel (400), two 18px gaps and the body's 26px padding
-    either side, so it only reaches 706px at 1402px of viewport. Between 1100 and there, every row
-    was drawn wider than the column holding it and the right-hand columns were clipped off an
-    ordinary 1280 laptop.
-
-    Calibrated on the editable board on purpose. Read-only drops the controls column and needs
-    ~1288px, so a threshold picked from it would still have clipped every board that can be edited,
-    which is the default.
-*/
-@media (max-width: 1400px) {
-    .hpm-body {
-        grid-template-columns: var(--hpm-nav-w) minmax(0, 1fr);
-    }
-
-    .hpm-side {
-        position: static;
-        grid-column: 1 / -1;
-    }
-}
-
-@media (max-width: 820px) {
-    .hpm-list-head {
-        display: none;
-    }
-
-    /* Below this the six-column grid cannot hold. The row folds to name and controls, and the
-       sparkline is dropped rather than squeezed into something unreadable. Setting the shared
-       property rather than the rows keeps the read-only variant folding too. */
-    .hpm-list {
-        --hpm-row-tracks: 18px minmax(0, 1fr) auto;
-    }
-
-    /*
-        Only the row layout is short of width. A card stacks these into their own areas down the
-        card, where there is room for them, so hiding them there would drop the rate, sparkline
-        and last-checked time from the one mobile view that could still show them.
-    */
-    .hpm-list:not(.hpm-list--cards) .hpm-rate-cell,
-    .hpm-list:not(.hpm-list--cards) .hpm-blips,
-    .hpm-list:not(.hpm-list--cards) .hpm-blips-empty,
-    .hpm-list:not(.hpm-list--cards) .hpm-time {
-        display: none;
-    }
-
-    /*
-        The sub-line carries the group and tag chips, and `text-overflow: ellipsis` does not
-        ellipsize an inline-flex pill -- it slices it down the middle, which reads as a broken
-        render rather than as truncation. The folded row has the vertical room the wide one did
-        not, so the line wraps here instead, exactly as it already does on a card.
-    */
-    .hpm-list:not(.hpm-list--cards) .hpm-row-sub {
-        white-space: normal;
-        overflow: visible;
-    }
-
-    .hpm-header-inner,
-    .hpm-trace-wrap,
-    .hpm-body {
-        padding-left: 14px;
-        padding-right: 14px;
-    }
-
-    .hpm-search input {
-        width: 110px;
-    }
-}
-
 /* ------------------------------------------------------------- animation -- */
 
 @keyframes hpm-scroll {
@@ -877,17 +797,6 @@
 @keyframes hpm-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.5; }
-}
-
-/* Motion here is decorative -- a scrolling trace and blinking LEDs -- so it is dropped for anyone
-   who has asked for less of it. */
-@media (prefers-reduced-motion: reduce) {
-    .healthie-dashboard *,
-    .healthie-dashboard *::before,
-    .healthie-dashboard *::after {
-        animation: none !important;
-        transition: none !important;
-    }
 }
 
 /* --------------------------------------------------------------------------
@@ -926,10 +835,10 @@
 }
 
 /* The on state of a toggle, so which view is active is shown rather than implied. */
-.hpm-btn--on {
-    border-color: var(--hpm-ok);
-    color: var(--hpm-ok);
-    background: var(--hpm-ok-bg);
+.hpm-btn--on, .hpm-sel-btn--primary {
+    border-color: var(--hpm-selection);
+    color: var(--hpm-accent);
+    background: var(--hpm-selection);
 }
 
 /* --------------------------------------------------------------------------
@@ -1070,14 +979,6 @@
  * Tag groups.
  * ---------------------------------------------------------------------- */
 
-.hpm-group {
-    margin-bottom: 10px;
-    border: 1px solid var(--hpm-line);
-    border-radius: 8px;
-    background: var(--hpm-panel);
-    overflow: hidden;
-}
-
 .hpm-group-head {
     display: flex;
     align-items: center;
@@ -1142,19 +1043,6 @@
 .hpm-gs--ok { background: var(--hpm-ok-bg); color: var(--hpm-ok); }
 .hpm-gs--warn { background: var(--hpm-warn-bg); color: var(--hpm-warn); }
 .hpm-gs--crit { background: var(--hpm-crit-bg); color: var(--hpm-crit); }
-
-.hpm-group-body {
-    padding: 8px;
-}
-
-.hpm-group-body .hpm-row {
-    margin-bottom: 6px;
-}
-
-.hpm-group-body .hpm-row:last-child {
-    margin-bottom: 0;
-}
-
 /* --------------------------------------------------------------------------
  * Card view. The markup is the row's; only the shape changes.
  * ---------------------------------------------------------------------- */
@@ -1179,59 +1067,6 @@
 .hpm-list--cards > .hpm-skeleton {
     grid-column: 1 / -1;
 }
-
-.hpm-list--cards .hpm-row,
-.hpm-group-body--cards .hpm-row {
-    grid-template-columns: 18px 1fr;
-    grid-template-areas:
-        "led name"
-        ". rate"
-        ". blips"
-        ". time"
-        ". actions";
-    gap: 7px 10px;
-    align-items: start;
-    margin-bottom: 0;
-}
-
-/* Same as above: no controls to lay out, so the card loses the row that held them. */
-.hpm-list--readonly.hpm-list--cards .hpm-row,
-.hpm-list--readonly .hpm-group-body--cards .hpm-row {
-    grid-template-areas:
-        "led name"
-        ". rate"
-        ". blips"
-        ". time";
-}
-
-.hpm-list--cards .hpm-row-name,
-.hpm-group-body--cards .hpm-row-name { grid-area: name; }
-
-.hpm-list--cards .hpm-rate-cell,
-.hpm-group-body--cards .hpm-rate-cell { grid-area: rate; justify-self: start; }
-
-.hpm-list--cards .hpm-blips,
-.hpm-list--cards .hpm-blips-empty,
-.hpm-group-body--cards .hpm-blips,
-.hpm-group-body--cards .hpm-blips-empty { grid-area: blips; }
-
-.hpm-list--cards .hpm-time,
-.hpm-group-body--cards .hpm-time { grid-area: time; text-align: left; }
-
-.hpm-list--cards .hpm-row-actions,
-.hpm-group-body--cards .hpm-row-actions { grid-area: actions; justify-content: flex-start; }
-
-.hpm-list--cards .hpm-row-sub,
-.hpm-group-body--cards .hpm-row-sub {
-    white-space: normal;
-}
-
-.hpm-group-body--cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
-    gap: 8px;
-}
-
 /* --------------------------------------------------------------------------
  * Legend and about.
  * ---------------------------------------------------------------------- */
@@ -1375,21 +1210,6 @@
 .hpm-log-body::-webkit-scrollbar-thumb:hover {
     background: var(--hpm-faint);
     background-clip: padding-box;
-}
-
-/* --------------------------------------------------------------------------
- * Someone who has asked their system for less motion should not be handed a
- * scrolling heartbeat and a blinking LED.
- * ---------------------------------------------------------------------- */
-
-@media (prefers-reduced-motion: reduce) {
-    .healthie-dashboard *,
-    .healthie-dashboard *::before,
-    .healthie-dashboard *::after {
-        animation-duration: 0.001ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.001ms !important;
-    }
 }
 
 /* --------------------------------------------------------------------------
@@ -1673,261 +1493,6 @@
     border-color: var(--hpm-crit);
 }
 
-/* ---------------------------------------------------------------------------
-   Side menu
-
-   A rail rather than a drawer, and no JavaScript, because this package ships
-   without any: an overlay drawer needs a backdrop and a focus trap to be
-   honest about keyboard use, and neither is doable in CSS alone. Collapsed it
-   keeps its icons and its toggle, so nothing becomes unreachable and the page
-   does not reflow onto a different set of controls.
-   --------------------------------------------------------------------------- */
-
-.hpm-nav {
-    position: sticky;
-    top: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    padding: 8px;
-    border: 1px solid var(--hpm-line);
-    border-radius: 8px;
-    background: var(--hpm-panel);
-}
-
-.hpm-nav-toggle {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 8px 9px;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    color: var(--hpm-faint);
-    font: inherit;
-    font-size: 11.5px;
-    letter-spacing: 0.09em;
-    cursor: pointer;
-}
-
-.hpm-nav-toggle:hover {
-    color: var(--hpm-text);
-    background: var(--hpm-line);
-}
-
-.hpm-nav-burger {
-    flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
-}
-
-.hpm-nav-heading {
-    margin: 12px 0 4px;
-    padding: 0 9px;
-    color: var(--hpm-faint);
-    font-size: 9.5px;
-    letter-spacing: 0.16em;
-}
-
-.hpm-nav-item {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    padding: 7px 9px;
-    border: 0;
-    border-left: 2px solid transparent;
-    border-radius: 0 6px 6px 0;
-    background: none;
-    color: var(--hpm-text);
-    font: inherit;
-    font-size: 11.5px;
-    letter-spacing: 0.05em;
-    text-align: left;
-    cursor: pointer;
-}
-
-.hpm-nav-item:hover {
-    background: var(--hpm-line);
-}
-
-.hpm-nav-item--current {
-    border-left-color: var(--hpm-accent, var(--hpm-ok));
-    background: var(--hpm-line);
-}
-
-.hpm-nav-dot {
-    flex: 0 0 auto;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--hpm-faint);
-}
-
-.hpm-nav-dot.hpm-ok { background: var(--hpm-ok); }
-.hpm-nav-dot.hpm-warn { background: var(--hpm-warn); }
-.hpm-nav-dot.hpm-crit { background: var(--hpm-crit); }
-
-.hpm-nav-text {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.hpm-nav-count {
-    flex: 0 0 auto;
-    color: var(--hpm-faint);
-    font-size: 10px;
-}
-
-.hpm-nav-count--warn {
-    color: var(--hpm-crit);
-}
-
-/* Collapsed: the labels go, the icons and the toggle stay. */
-.hpm-body--nav-collapsed .hpm-nav-text,
-.hpm-body--nav-collapsed .hpm-nav-count,
-.hpm-body--nav-collapsed .hpm-nav-label,
-.hpm-body--nav-collapsed .hpm-nav-heading {
-    display: none;
-}
-
-.hpm-body--nav-collapsed .hpm-nav-item,
-.hpm-body--nav-collapsed .hpm-nav-toggle {
-    justify-content: center;
-    padding-inline: 0;
-}
-
-.hpm-body--nav-collapsed .hpm-nav-dot {
-    width: 9px;
-    height: 9px;
-}
-
-/* The cron box sits under the interval and threshold pair, full width. */
-.hpm-field--cron {
-    margin-top: 10px;
-}
-
-.hpm-field--cron input {
-    font-family: var(--hpm-mono);
-}
-
-.hpm-field--cron input[aria-invalid="true"] {
-    border-color: var(--hpm-crit);
-}
-
-.hpm-field-hint,
-.hpm-field-error {
-    margin-top: 5px;
-    font-size: 10.5px;
-    line-height: 1.45;
-}
-
-.hpm-field-hint {
-    color: var(--hpm-faint);
-}
-
-.hpm-field-hint code {
-    font-family: var(--hpm-mono);
-    color: var(--hpm-muted);
-}
-
-.hpm-field-error {
-    color: var(--hpm-crit);
-}
-
-/* A cron expression is text, not a number, so it does not get the big numeric treatment. */
-.hpm-rate--cron {
-    font-family: var(--hpm-mono);
-    font-size: 11px;
-    letter-spacing: 0;
-}
-
-/*
- * A disabled control that still looks live invites the click it will ignore -- which is the same
- * complaint as the interval picker silently doing nothing, moved one step later. The browser's own
- * 0.7 opacity is not enough against this palette.
- */
-.hpm-field select:disabled,
-.hpm-field input:disabled {
-    color: var(--hpm-faint);
-    background: var(--hpm-panel2);
-    border-style: dashed;
-    cursor: not-allowed;
-}
-
-.hpm-field:has(select:disabled) > label,
-.hpm-field:has(input:disabled) > label {
-    color: var(--hpm-faint);
-}
-/*
- * Below this a rail costs more width than it earns, so it becomes a strip above the list: one
- * horizontally scrolling row of the same items. Still every entry, still no JavaScript, and nothing
- * overlays the content -- which is what an off-canvas drawer would need a focus trap to do honestly.
- */
-@media (max-width: 820px) {
-    .hpm-body,
-    .hpm-body--nav-collapsed {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hpm-nav {
-        position: static;
-        padding: 6px;
-    }
-
-    /* The items live in this wrapper, so this is what has to become the row. */
-    .hpm-nav-body {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 6px;
-        overflow-x: auto;
-        scrollbar-width: thin;
-        scrollbar-color: var(--hpm-line2) transparent;
-    }
-
-    .hpm-nav-toggle,
-    .hpm-nav-heading {
-        display: none;
-    }
-
-    .hpm-nav-item {
-        width: auto;
-        flex: 0 0 auto;
-        border-left: 0;
-        border-bottom: 2px solid transparent;
-        border-radius: 6px;
-    }
-
-    .hpm-nav-item--current {
-        border-left-color: transparent;
-        border-bottom-color: var(--hpm-accent, var(--hpm-ok));
-    }
-
-    /* The labels come back here even when the rail was left collapsed on a wider screen. */
-    .hpm-body--nav-collapsed .hpm-nav-text,
-    .hpm-body--nav-collapsed .hpm-nav-count {
-        display: inline;
-    }
-}
-
-/* ---------------------------------------------------------------------------
-   Views
-
-   Alerts and metrics render in the middle column, in place of the checker list,
-   rather than as a band above it. The band displaced every row on the page when
-   it opened and had nowhere to sit once the side menu existed.
-   --------------------------------------------------------------------------- */
-
-.hpm-list--hidden {
-    display: none;
-}
-
 .hpm-view {
     display: flex;
     flex-direction: column;
@@ -2048,80 +1613,6 @@
     line-height: 1.5;
 }
 
-.hpm-sink-error {
-    color: var(--hpm-crit);
-}
-
-/* ------------------------------------------------------------------ alerts -- */
-
-.hpm-alert-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.hpm-alert {
-    padding: 9px 12px;
-    border: 1px solid var(--hpm-line);
-    border-left: 3px solid var(--hpm-status, var(--hpm-faint));
-    border-radius: 6px;
-    background: var(--hpm-bg);
-}
-
-.hpm-alert--undelivered {
-    background: var(--hpm-crit-bg);
-}
-
-.hpm-alert-main {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    flex-wrap: wrap;
-}
-
-.hpm-alert-name {
-    font-size: 12.5px;
-    font-weight: 600;
-}
-
-.hpm-alert-move {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.hpm-alert-arrow {
-    color: var(--hpm-faint);
-}
-
-/* A health, as a chip, coloured by the health it names. */
-.hpm-hchip {
-    padding: 1px 6px;
-    border-radius: 3px;
-    color: var(--hpm-status);
-    background: var(--hpm-status-bg);
-    font-family: var(--hpm-mono);
-    font-size: 9.5px;
-    letter-spacing: 0.08em;
-}
-
-.hpm-alert-when {
-    color: var(--hpm-faint);
-    font-family: var(--hpm-mono);
-    font-size: 10.5px;
-    white-space: nowrap;
-}
-
-.hpm-alert-msg {
-    margin-top: 5px;
-    color: var(--hpm-muted);
-    font-size: 11.5px;
-    line-height: 1.5;
-}
-
 .hpm-pill {
     padding: 2px 7px;
     border-radius: 3px;
@@ -2190,4 +1681,178 @@
     font-family: var(--hpm-mono);
     font-size: 19px;
     font-weight: 600;
+}
+
+/* Shared details, recorded runs and configuration. */
+.hpm-view, .hpm-panel, .hpm-stat { border-radius: 7px; }
+.hpm-btn, .hpm-sel-btn { font-weight: 600; letter-spacing: .01em; }
+.hpm-btn--icon { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 6px 9px; }
+.hpm-group-head { padding-block: 6px; font-size: 10px; text-transform: none; }
+.hpm-group-name { min-width: 0; }
+.hpm-group-chevron, .hpm-group-chevron svg.healthie-icon { width: 12px; height: 12px; }
+.hpm-toolbar { padding: 12px; gap: 6px; flex-wrap: wrap; }
+.hpm-toolbar :is(select, input, button) { min-height: 30px; font-size: 12px; font-family: var(--hpm-sans); }
+.hpm-toolbar select { min-width: 0; max-width: min(100%, 165px); }
+.hpm-history .hpm-toolbar { padding: 0 0 12px; }
+.hpm-history select { max-width: 100%; }
+.hpm-row-sub .hpm-chip {
+    padding: 0;
+    border: 0;
+    font: inherit;
+    margin: 0 6px 0 0;
+    color: inherit;
+    background: none;
+    text-transform: none;
+}
+.hpm-list--cards .hpm-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    border: 1px solid var(--hpm-line);
+    border-radius: 6px;
+    margin: 5px;
+    padding: 12px;
+}
+.hpm-list--cards .hpm-row-sub { white-space: normal; }
+.hpm-list--cards .hpm-time { text-align: left; }
+.hpm-group-body--cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+.hpm-recent .hpm-log-head { padding: 12px; }
+.hpm-recent .hpm-event { padding: 10px 12px; gap: 6px; border-top: 1px solid var(--hpm-line); align-items: baseline; }
+.hpm-recent .hpm-event-text { font: 12px var(--hpm-sans); white-space: normal; overflow-wrap: anywhere; }
+.hpm-stat-label, .hpm-eyebrow, .hpm-view-subtitle { text-transform: uppercase; font-size: 10px; letter-spacing: .04em; }
+.hpm-stats { grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr)); }
+.hpm-fields { grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); }
+.hpm-sel-actions, .hpm-sel-title { flex-wrap: wrap; }
+.hpm-eyebrow { color: var(--hpm-muted); }
+.hpm-settings {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    margin: 0;
+}
+.hpm-settings dt, .hpm-settings dd { margin: 0; border-top: 1px solid var(--hpm-line); padding: 13px 4px; }
+.hpm-settings dt { font-weight: 550; }
+.hpm-settings dd { color: var(--hpm-accent); }
+.hpm-receipt { font-size: 12px; line-height: 1.5; }
+.hpm-receipt p { margin: 4px 0 14px; color: var(--hpm-muted); }
+.hpm-observation { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.hpm-observation strong { font-size: 28px; letter-spacing: -.04em; color: var(--hpm-status); }
+.hpm-observation span { color: var(--hpm-muted); }
+.hpm-scale { height: 4px; background: var(--hpm-line2); position: relative; margin: 12px 0 22px; border-radius: 2px; }
+.hpm-scale i { top: 50%; transform: translate(-50%, -50%); position: absolute; }
+.hpm-limit { width: 1px; height: 17px; background: var(--hpm-muted); }
+.hpm-now, .hpm-prior { width: 9px; height: 9px; border-radius: 50%; background: var(--hpm-status); }
+.hpm-prior { background: var(--hpm-ok); }
+.hpm-evidence { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 12px 0 16px; font-size: 11.5px; }
+.hpm-evidence :is(th, td) { padding: 7px 3px; border-block: 1px solid var(--hpm-line); text-align: left; }
+.hpm-evidence th:first-child { width: 31%; }
+.hpm-evidence thead { font-size: 10px; color: var(--hpm-muted); }
+.hpm-evidence td:last-child { color: var(--hpm-status); font-weight: 650; }
+.hpm-evidence .hpm-crit { background: var(--hpm-status-bg); }
+.hpm-chart { width: 100%; max-height: 135px; display: block; }
+.hpm-record {
+    display: grid;
+    width: 100%;
+    gap: 12px;
+    grid-template-columns: minmax(70px, .8fr) minmax(80px, 1.3fr) minmax(90px, 1fr);
+    border: 0;
+    border-top: 1px solid var(--hpm-line);
+    background: transparent;
+    padding: 11px 10px;
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+.hpm-history .hpm-record { grid-template-columns: minmax(115px, 1fr) minmax(80px, .65fr) minmax(80px, 1.7fr); }
+.hpm-record > * { color: var(--hpm-status, var(--hpm-text)); }
+.hpm-record .hpm-when { color: var(--hpm-muted); font: 11px var(--hpm-mono); }
+.hpm-sinks { grid-template-columns: 1fr; }
+
+@container inventory (max-width: 550px) {
+    .hpm-list-head { display: none; }
+    .hpm-list:not(.hpm-list--cards) .hpm-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 6px;
+        padding: 10px 12px;
+    }
+    .hpm-rate-unit { display: inline; margin-left: 4px; }
+    .hpm-row-sub { white-space: normal; }
+    .hpm-row-actions { flex-wrap: wrap; }
+    .hpm-row-actions .hpm-icon-btn { width: 38px; height: 38px; }
+    .hpm-row .hpm-time { text-align: left; }
+}
+
+@container work (min-width: 951px) {
+    .hpm-side {
+        position: sticky;
+        top: 12px;
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        scrollbar-width: thin;
+    }
+}
+
+@container work (max-width: 950px) {
+    .hpm-body { grid-template-columns: minmax(0, 1fr); }
+    .hpm-return { display: block; }
+    .hpm-breadcrumb { display: none; }
+    .hpm-header > .hpm-spacer { display: none; }
+    .hpm-header > .hpm-clock { margin-left: auto; }
+    .hpm-summary { display: grid; grid-template-columns: 1fr 1fr; }
+    .hpm-changes { margin: 0 10px; }
+    .hpm-changes .hpm-eyebrow { font-size: 9px; }
+    .hpm-summary > span { border: 0; }
+}
+
+@container dashboard (max-width: 800px) {
+    .hpm-work { grid-column: 1 / -1; }
+    .hpm-header { position: sticky; top: 0; z-index: 10; }
+    .hpm-side, .hpm-heading h1 { scroll-margin-top: 90px; }
+    .hpm-nav { display: none; }
+    .hpm-mobile-menu { display: inline-flex; padding: 9px; }
+    .hpm-mobile-menu, .hpm-header .hpm-btn { min-height: 40px; min-width: 40px; justify-content: center; }
+    .hpm-toolbar :is(select, input, button), .hpm-actions button, .hpm-sel-btn { min-height: 40px; }
+    .hpm-group-head { min-height: 42px; }
+    .hpm-viewswitch .hpm-btn--icon { width: 40px; }
+    .hpm-side .hpm-field :is(select, input) { min-height: 40px; }
+}
+
+@container work (max-width: 575px) {
+    .hpm-header { padding: 6px 8px; gap: 5px; }
+    .hpm-heading { padding: 10px 0; }
+    .hpm-heading h1 { font-size: 21px; }
+    .hpm-header .hpm-trace-wrap { flex: 1; justify-content: center; padding: 4px; gap: 4px; }
+    .hpm-header .hpm-trace { width: 70px; }
+    .hpm-header .hpm-clock { font-size: 10px; }
+    .hpm-actions { gap: 4px; }
+    .hpm-view { padding: 12px; }
+    .hpm-record, .hpm-history .hpm-record { grid-template-columns: auto 1fr; gap: 6px; }
+    .hpm-record > :last-child { grid-column: 1 / -1; }
+    .hpm-log-table td, .hpm-log-table thead th { padding: 7px 5px; }
+    .hpm-alert-move { flex-wrap: wrap; }
+    .hpm-modal-note { display: none; }
+    .hpm-summary b { font-size: 18px; }
+    .hpm-summary > span { padding: 0 9px; }
+    .hpm-body { padding-top: 10px; }
+    .hpm-summary { margin-top: 10px; }
+    .hpm-evidence { font-size: 11px; }
+    .hpm-evidence thead { font-size: 9px; }
+}
+
+@container work (max-width: 430px) {
+    .hpm-header .hpm-clock { order: 1; width: 100%; text-align: right; }
+    .hpm-header .hpm-trace { width: 56px; }
+    .hpm-summary > span { font-size: 11px; }
+    .hpm-preview .hpm-trace { width: 40%; }
+    .hpm-metrics { grid-template-columns: 1fr 1fr; }
+    .hpm-toolbar .hpm-search, .hpm-search input { flex: 1 1 100%; width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .healthie-dashboard *,
+    .healthie-dashboard *::before,
+    .healthie-dashboard *::after {
+        animation: none !important;
+        transition: none !important;
+    }
 }

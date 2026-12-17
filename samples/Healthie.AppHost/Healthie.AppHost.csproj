@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <Sdk Name="Aspire.AppHost.Sdk" Version="13.5.4" />
+  <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -9,12 +9,6 @@
     <IsAspireHost>true</IsAspireHost>
     <AspireUseCliBundle>true</AspireUseCliBundle>
     <UserSecretsId>healthie-apphost</UserSecretsId>
-    <!--
-      RunAsPreviewEmulator and WithDataExplorer are still marked experimental. They select the Linux
-      CosmosDB emulator, which is the one worth using: it starts faster than the Windows image and
-      runs on CI and on arm64. Acknowledged deliberately rather than reverting to the Windows one.
-    -->
-    <NoWarn>$(NoWarn);ASPIRECOSMOSDB001</NoWarn>
     <!--
       The one project that opts out of the repository's lock files. The Aspire SDK adds a
       runtime-specific Aspire.Dashboard.Sdk package, so the resolved graph differs per operating

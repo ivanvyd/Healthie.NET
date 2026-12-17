@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-17
+
+### Added
+
+- Evidence Ledger puts Overview, Checks, Run history, Notifications and Configuration in a compact
+  workspace. Collapse or expand the desktop sidebar, or use the keyboard-accessible mobile menu.
+  The aggregate ECG retains its waveform, adds an explicit state label and respects reduced motion.
+- Opt in to named HTTP assertions with `AddHealthieHttpAssertions` to verify status, time to
+  response headers and one allowlisted numeric JSON field. Check receipts show expected versus
+  observed, and compare a retained run with the last earlier pass under the same rules. Missing
+  or incomparable observations do not appear as passes or chart points. Raw response bodies
+  are not retained. Existing checkers still work, and custom checkers can supply `PulseEvidence`.
+
+### Fixed
+
+- Keep scheduled checks, lease election and uptime recording running through local timeouts.
+  Bound alert delivery waits and isolate stuck sinks. Alerts with no sink no longer show as delivered.
+- Render the standalone dashboard as an actual Blazor page. Its authorization applies to the
+  page and live connection, not just the initial request.
+- Ship the Cosmos SDK's required Newtonsoft.Json dependency. Update the affected JSON, SQL Server
+  and Aspire dependencies and build with the patched .NET 10.0.405 SDK.
+
+### Upgrading from 4.x
+
+- .NET 8 and .NET 10 remain supported. Review custom CSS or automation that depended on old
+  dashboard markup. `AllowMutations = false` hides controls; use authorization to restrict data access.
+- Standalone hosts register interactive server components and use antiforgery middleware. Map
+  `MapHealthieUI()` directly on the app, not a route group. For a path prefix, call `UsePathBase`
+  then `UseRouting`, before authentication, authorization and antiforgery. On .NET 10, map
+  static assets and set `RequiresAspNetWebAssets` to `true` if the host has no Razor files.
+  Existing Blazor hosts should embed `HealthieDashboard` instead of mapping another hub.
+
+
 ## [4.1.4] - 2026-09-30
 
 ### Fixed

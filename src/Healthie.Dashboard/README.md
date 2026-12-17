@@ -36,12 +36,31 @@ builder.Services.AddHealthieUI(options =>
 app.UseStaticFiles();
 ```
 
-**3a. Standalone endpoint** (non-Blazor apps) -- map the dashboard route:
+**3a. Standalone endpoint** (non-Blazor apps) -- enable the server runtime, then map the dashboard:
 
 ```csharp
-app.MapHealthieUI();                                   // Serves at /healthie/dashboard
-app.MapHealthieUI().RequireAuthorization("AdminPolicy"); // With auth
+// Before builder.Build():
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+
+// After builder.Build():
+app.UseStaticFiles();
+// app.MapStaticAssets(); // Also call on .NET 10+ to serve the Blazor runtime.
+app.UseAntiforgery(); // After any authentication and authorization middleware
+app.MapHealthieUI().RequireAuthorization("AdminPolicy"); // /healthie/dashboard
 ```
+
+For .NET 10+, call `app.MapStaticAssets()`. In a standalone web project without its
+own Razor files, also set `<RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>` in the
+project file to include the Blazor runtime script. Map the dashboard directly on the app,
+not a route group. For an application mounted under a URL prefix, call
+`app.UsePathBase("/prefix")` and then `app.UseRouting()` explicitly, before authentication,
+authorization, and antiforgery. This lets routing match the dashboard and its live endpoints
+after the prefix has been removed.
+
+`RequireAuthorization` covers the page and its live connection. You can omit it for
+a deliberately public board; set `AllowMutations = false` unless every viewer is an operator.
+Do not also map another Blazor server hub in this host. In a Blazor app, embed the
+component in an authorized page instead.
 
 **3b. Embedded component** (Blazor apps) -- render directly in a Razor page:
 
@@ -62,7 +81,12 @@ app.MapHealthieUI().RequireAuthorization("AdminPolicy"); // With auth
 - A read-only mode that reports everything and changes nothing — see below
 - Panels for what you register — uptime, alerts, metrics, leadership, AI — see below
 - Groups and tags, both editable here and seeded from code — see below
-- A collapsible left menu: overview, a section per group with its tally, and the alerts, log and about views
+- Five views in a collapsible sidebar, with a keyboard-accessible drawer on narrow screens
+- **Overview** shows fleet counts, the grouped inventory and recent changes in this session.
+- **Checks** combines search, state, group and tag filters. Select a row for its latest result, evidence and available actions.
+- **Run history** shows retained runs for one checker. Select an entry to inspect the result as recorded, not the current state.
+- **Notifications** distinguishes delivery to alert sinks from checker health. Without alerting, it explains how to register it.
+- **Configuration** summarizes host options, registered integrations and the three aggregate ECG states. It does not edit host configuration.
 - Pin a checker to the top of the list
 - Rows or cards, sectioned by group when it opens or flat on request, with per-group tallies
 - Live event log, with a full-size view behind the expand icon
@@ -70,8 +94,19 @@ app.MapHealthieUI().RequireAuthorization("AdminPolicy"); // With auth
 - Dark/light theme toggle
 - Search and filter by name
 - Mobile responsive (375px+)
-- CSS-only animations, and no JavaScript of its own
+- CSS-only animations that respect reduced motion. A small local JavaScript module manages keyboard focus.
 - Every time shown is UTC
+
+### Reading evidence
+
+Checkers may attach a `PulseEvidence` to a result. For example, a check can report HTTP 200
+and a replication lag of 94 seconds against a 30-second limit. The receipt shows each assertion's
+expected and observed values separately. An unavailable measurement is not a zero or a pass.
+
+The comparison uses the last earlier healthy run where every assertion passed **under the same
+rules**. When no such run is retained, the dashboard says so. The history graph plots recorded
+readings in order, not at evenly spaced clock intervals. Missing readings and rule changes break
+the line. Checkers that don't attach evidence keep their normal status and message.
 
 ## Read-only mode
 
@@ -104,9 +139,8 @@ app.MapHealthieUI().RequireAuthorization();
 
 ## Panels for what you register
 
-The board grows a panel for each capability the application registers, and shows none of them
-otherwise. There is nothing to switch on: it renders the panel when the container can resolve the
-contract, so the registration is the whole configuration.
+The dashboard discovers optional capabilities through their registered interfaces. Configuration
+lists which integrations the host supplies. No optional package is needed to open the dashboard.
 
 Uptime, leader election and metrics live in the core package, so those three need no extra install —
 just the call. Alerting and AI are separate packages, because each carries a dependency of its own.
@@ -114,19 +148,19 @@ just the call. Alerting and AI are separate packages, because each carries a dep
 | Register | What appears |
 |---|---|
 | `AddHealthieUptime()` | `24H` on the selected checker — uptime measured over real time — and `WORST`, the longest unbroken outage inside that window |
-| `Healthie.NET.Alerting` | An **ALERTS** view: the paged alert history, where each alert is delivered, and the settings a running dispatcher honours — see below |
+| `Healthie.NET.Alerting` | **Notifications**: paged alert history, aggregate delivery results and the settings a running dispatcher honours — see below |
 | `AddHealthieMetrics()` | A **METRICS** view: checks run, the share that reported healthy, transitions, overlapped triggers, and mean and slowest check duration |
 | `AddHealthieLeaderElection()` | A `LEADER` or `FOLLOWER` badge, hover-naming the replica — on a follower every checker sits still, which is otherwise indistinguishable from a broken board |
 | `Healthie.NET.AI` | An `EXPLAIN` button on a failing checker, which asks your `IChatClient` why it has been failing |
 
-### The alerts view
+### Notifications
 
 Three things, in the order you need them.
 
 **Where alerts go.** Every registered `IAlertSink`, listed from startup rather than from its first
-delivery, with its delivered and failed counts and its last error. With none configured it says so
+delivery, with its delivered and failed counts and the last attempt’s status. With none configured it says so
 outright — alerts raised and sent nowhere reads identically to alerts being delivered, and those are
-opposite situations. A sink that recovers stops being shown as failing.
+opposite situations. Per-channel totals refer to the running process, not one specific alert.
 
 **What has fired.** The history, newest first, a page at a time, with a filter for the ones that did
 not reach every sink. It is written through your application's own `IStateProvider`, so on CosmosDB,

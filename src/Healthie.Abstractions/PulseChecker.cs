@@ -645,7 +645,10 @@ public abstract class PulseChecker : IPulseChecker, IDisposable
             return;
         }
 
-        state.History.Add(new PulseCheckerHistoryEntry(result.Health, result.Message, executedAt));
+        state.History.Add(new PulseCheckerHistoryEntry(result.Health, result.Message, executedAt)
+        {
+            Evidence = result.Evidence,
+        });
 
         if (state.History.Count > ConfiguredMaxHistoryLength)
         {
@@ -664,7 +667,10 @@ public abstract class PulseChecker : IPulseChecker, IDisposable
         {
             return new PulseCheckerResult(
                 PulseCheckerHealth.Unhealthy,
-                $"{result.Message} (Crossed unhealthy threshold: {state.ConsecutiveFailureCount}/{state.UnhealthyThreshold})");
+                $"{result.Message} (Crossed unhealthy threshold: {state.ConsecutiveFailureCount}/{state.UnhealthyThreshold})")
+            {
+                Evidence = result.Evidence,
+            };
         }
 
         if (result.Health == PulseCheckerHealth.Unhealthy &&
@@ -672,7 +678,10 @@ public abstract class PulseChecker : IPulseChecker, IDisposable
         {
             return new PulseCheckerResult(
                 PulseCheckerHealth.Suspicious,
-                $"{result.Message} (Suspicious: {state.ConsecutiveFailureCount}/{state.UnhealthyThreshold})");
+                $"{result.Message} (Suspicious: {state.ConsecutiveFailureCount}/{state.UnhealthyThreshold})")
+            {
+                Evidence = result.Evidence,
+            };
         }
 
         return result;

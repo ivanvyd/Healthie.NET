@@ -76,8 +76,14 @@ public class DashboardTests(BrowserFixture browser) : IAsyncDisposable
     /// machine fails on a loaded runner. Waiting for the full set here is what makes reading a
     /// count downstream safe at all.
     /// </remarks>
-    internal static Task WaitForTheBoardAsync(IPage page) =>
-        Assertions.Expect(page.Locator(".hpm-row")).ToHaveCountAsync(CheckerCount, new() { Timeout = 30_000 });
+    internal static async Task WaitForTheBoardAsync(IPage page)
+    {
+        // The prerender also contains every row. Do not click a button until
+        // its handler is attached, even when the network is already idle.
+        await Assertions.Expect(page.Locator(".healthie-dashboard"))
+            .ToHaveAttributeAsync("aria-busy", "false", new() { Timeout = 30_000 });
+        await Assertions.Expect(page.Locator(".hpm-row")).ToHaveCountAsync(CheckerCount, new() { Timeout = 30_000 });
+    }
 
     /// <summary>Closes the pages this test opened, keeping a trace behind if it failed.</summary>
     public async ValueTask DisposeAsync() => await browser.FinishCurrentTestAsync();
@@ -258,6 +264,80 @@ public class DashboardTests(BrowserFixture browser) : IAsyncDisposable
             "() => document.documentElement.scrollWidth > document.documentElement.clientWidth");
 
         Assert.False(overflows, "The dashboard scrolls horizontally at 375px.");
+        browser.AssertNoErrors(page);
+    }
+
+    [Fact]
+    public async Task EvidenceLedger_RailAndDrawerKeepAllFiveViewsReachable()
+    {
+        await using var app = await SampleApp.StartAsync(new ProviderSetup("Timer", UseCosmos: false), Ct);
+        var page = await OpenDashboardAsync(app);
+        var toggle = page.Locator(".hpm-nav-toggle");
+        await toggle.ClickAsync();
+        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "false");
+        await toggle.ClickAsync();
+        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "true");
+
+        await page.EmulateMediaAsync(new() { ReducedMotion = ReducedMotion.Reduce });
+        await page.SetViewportSizeAsync(375, 870);
+        var menu = page.GetByRole(AriaRole.Button, new() { Name = "Open menu" });
+        await menu.ClickAsync();
+        var drawer = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard menu" });
+        var close = drawer.GetByRole(AriaRole.Button, new() { Name = "Close menu" });
+        await Assertions.Expect(close).ToBeFocusedAsync();
+        await close.PressAsync("Escape");
+        await Assertions.Expect(menu).ToBeFocusedAsync();
+
+        foreach (var view in new[] { "Checks", "Run history", "Notifications", "Configuration", "Overview" })
+        {
+            await menu.ClickAsync();
+            await drawer.GetByRole(AriaRole.Button, new() { Name = view, Exact = true }).ClickAsync();
+            await Assertions.Expect(drawer).Not.ToBeVisibleAsync();
+            await Assertions.Expect(page.Locator(".hpm-heading h1")).ToBeFocusedAsync();
+            await Assertions.Expect(page.Locator(".hpm-header .hpm-trace svg")).ToHaveCSSAsync("animation-name", "none");
+            if (view == "Configuration")
+            {
+                await Assertions.Expect(page.Locator(".hpm-preview")).ToHaveCountAsync(3);
+            }
+
+            Assert.False(await page.EvaluateAsync<bool>(
+                "() => [...document.querySelectorAll('.healthie-dashboard, .hpm-body, .hpm-panel, .hpm-view, .hpm-row')].some(e => e.scrollWidth > e.clientWidth + 1)"),
+                $"A {view} panel overflows at phone width.");
+        }
+        browser.AssertNoErrors(page);
+    }
+
+    [Fact]
+    public async Task Drawer_DelayedFocusTrap_PreservesIntentionalFocusAndRestoresTheOpener()
+    {
+        await using var app = await SampleApp.StartAsync(new ProviderSetup("Timer", UseCosmos: false), Ct);
+        var page = await OpenDashboardAsync(app);
+        await page.SetViewportSizeAsync(375, 870);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await page.RouteAsync("**/healthie.js", async route =>
+        {
+            await release.Task;
+            await route.ContinueAsync();
+        });
+
+        var opener = page.GetByRole(AriaRole.Button, new() { Name = "Open menu" });
+        var drawer = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard menu" });
+        var target = drawer.GetByRole(AriaRole.Button, new() { Name = "Configuration" });
+        try
+        {
+            await opener.ClickAsync();
+            await Assertions.Expect(target).ToBeVisibleAsync();
+            await target.FocusAsync();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await Assertions.Expect(drawer).ToHaveAttributeAsync("data-hpm-focus-trap", "active");
+        await Assertions.Expect(target).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Escape");
+        await Assertions.Expect(opener).ToBeFocusedAsync();
         browser.AssertNoErrors(page);
     }
 }
