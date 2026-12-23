@@ -36,7 +36,7 @@
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
     <!-- AI.Abstractions brings older System.Text.Json on net8.0. Pin the patched floor in
          AI and MCP without changing the dependency graph of unrelated packages. -->
-    <PackageVersion Include="System.Text.Json" Version="10.0.16"
+    <PackageVersion Include="System.Text.Json" Version="11.0.1"
                     Condition="'$(MSBuildProjectName)' == 'Healthie.AI' Or '$(MSBuildProjectName)' == 'Healthie.Mcp'" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="Coravel" Version="6.0.2" />
